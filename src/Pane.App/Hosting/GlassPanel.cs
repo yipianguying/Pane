@@ -115,6 +115,8 @@ public sealed partial class GlassPanel : IDisposable
     double targetWidth,targetHeight,velocityWidth,velocityHeight;
     bool resizing;
     readonly Stopwatch resizeClock=new();
+    // 改尺寸弹簧逐帧 Layout 时内容窗的目标尺寸不变：圆角区域、内容岛尺寸按参数去重，没变就不重做（慢机器上每帧的重复窗口操作是纯开销）
+    int bridgeW=-1,bridgeH=-1,rgnW=-1,rgnH=-1,rgnRadius=-1;
     // 设计改（2026-10-29）：改尺寸用临界阻尼弹簧追目标。原来每次请求都从静止重新起一段缓动，
     // 手势提示框连续加箭头时一直在「起步」，框看着停住不动；弹簧换目标时保留当前速度
     public void RequestSize(Size size){targetWidth=Math.Max(minWidth,size.Width);targetHeight=Math.Max(minHeight,size.Height);if(!resizing){velocityWidth=velocityHeight=0;resizeClock.Restart();}resizing=true;TickRequested?.Invoke();}
@@ -435,15 +437,20 @@ public sealed partial class GlassPanel : IDisposable
             // 原来内容窗随目标尺寸挪动：窗口挪动立刻生效、XAML 下一帧才按新宽度重排，加箭头那一帧整片内容会跳 13～23 像素
             ix=am.Work.Left;iy=am.Work.Top;w=am.Work.Right-am.Work.Left;h=am.Work.Bottom-am.Work.Top;
             root.Margin=new Thickness(((am.Work.Right-am.Work.Left)/dpi-cw)/2,((am.Work.Bottom-am.Work.Top)/dpi-ch)/2,0,0);
-            MoveWindowsTogether(x,y,ix,iy,w,h);Native.SetWindowRgn(Input,0,false);
+            MoveWindowsTogether(x,y,ix,iy,w,h);Native.SetWindowRgn(Input,0,false);rgnW=-1;rgnH=-1;rgnRadius=-1;   // 居中面板不留圆角区域，回到普通分支时重画
         }
         else
         {
             content.Offset=new Vector3((float)((ex-ix)/dpi),(float)((ey-iy)/dpi),0);
             MoveWindowsTogether(x,y,ix,iy,w,h);
-            var region=Native.CreateRoundRectRgn(0,0,w+1,h+1,(int)(2*parameters.Current.PanelRadius*dpi),(int)(2*parameters.Current.PanelRadius*dpi));if(Native.SetWindowRgn(Input,region,false)==0)Native.DeleteObject(region);
+            int radius=(int)(2*parameters.Current.PanelRadius*dpi);
+            if(w!=rgnW||h!=rgnH||radius!=rgnRadius)
+            {
+                rgnW=w;rgnH=h;rgnRadius=radius;
+                var region=Native.CreateRoundRectRgn(0,0,w+1,h+1,radius,radius);if(Native.SetWindowRgn(Input,region,false)==0)Native.DeleteObject(region);
+            }
         }
-        island.SiteBridge.MoveAndResize(new RectInt32(0,0,w,h));
+        if(w!=bridgeW||h!=bridgeH){bridgeW=w;bridgeH=h;island.SiteBridge.MoveAndResize(new RectInt32(0,0,w,h));}
     }
     nint ChildWndProc(nint h,uint m,nuint w,nint l,nuint id,nuint data) {
         if(m==0x84 && settingsWindow){var hit=HitTest(l);if(hit!=1)return -1;}

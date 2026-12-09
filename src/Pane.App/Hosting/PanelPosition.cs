@@ -193,13 +193,15 @@ public sealed partial class GlassPanel
     }
     void DragCaptureLost(object sender,PointerRoutedEventArgs e){EndDrag();}
     int inputX,inputY,inputW,inputH;   // 最近一次放好的内容窗位置，FollowInputWindow 用来判断是不是别人挪的
+    bool inputPlaced;   // 内容窗还没放过时（inputX..H 全是 0，恰好合法）不能当作「没变」跳过
     void MoveWindowsTogether(int x,int y,int ix,int iy,int w,int h)
     {
-        movingWindows=true;inputX=ix;inputY=iy;inputW=w;inputH=h;
+        bool sameInput=inputPlaced&&ix==inputX&&iy==inputY&&w==inputW&&h==inputH;
+        movingWindows=true;inputPlaced=true;inputX=ix;inputY=iy;inputW=w;inputH=h;
         try {
-            nint batch=BeginDeferWindowPos(2);
+            nint batch=BeginDeferWindowPos(sameInput?1:2);   // 弹簧逐帧调整时只有玻璃窗在动，内容窗目标没变就不重复投递
             if(batch!=0)batch=DeferWindowPos(batch,Visual,0,x,y,(int)((Width+96)*dpi),(int)((Height+112)*dpi),0x214);
-            if(batch!=0)batch=DeferWindowPos(batch,Input,0,ix,iy,w,h,0x214);
+            if(batch!=0&&!sameInput)batch=DeferWindowPos(batch,Input,0,ix,iy,w,h,0x214);
             if(batch==0||!EndDeferWindowPos(batch))throw new System.ComponentModel.Win32Exception();
         }finally{movingWindows=false;}
     }

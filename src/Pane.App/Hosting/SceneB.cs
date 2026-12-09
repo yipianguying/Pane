@@ -127,10 +127,13 @@ internal sealed class SceneB : IDisposable
     }
     internal void Resize(Vector2 size)
     {
+        if(size==resized)return;   // 改尺寸弹簧逐帧调整时目标尺寸不变，遮罩 surface 和各视觉的尺寸不必每帧重设
+        resized=size;
         Root.Size=size+new Vector2(96,112);Shadows.Size=Root.Size;Edges.Size=size+new Vector2(2);
         maskGeometry.Size=size;maskVisual.Size=size;maskSurface.SourceSize=size;
         foreach(var visual in shadowVisuals) visual.Size=size;
         outer.Size=size+Vector2.One;inner.Size=size-Vector2.One;
         material.Size=size;luminosity.Size=size;tint.Size=size;clipGeometry.Size=size;
     }
+    Vector2 resized=new(float.MinValue,float.MinValue);
 }

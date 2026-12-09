@@ -1,12 +1,12 @@
 <p align="center">
-<a href="https://github.com/LBEILC/Pane/releases/latest"><picture>
+<a href="https://github.com/yipianguying/Pane/releases/latest"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.jpg">
   <img src="docs/images/hero-light.jpg" alt="Pane: a frosted-glass productivity tool for Windows 11 — launcher, clipboard, screenshot, mouse gestures, super panel, AI, memos, word splitter, file dialog jump, batch rename, power timer, and Pane Cloud sync across PCs, the web and iPhone" width="100%">
 </picture></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/LBEILC/Pane/releases/latest"><img src="https://img.shields.io/github/v/release/LBEILC/Pane?style=flat-square&color=5874c9&label=release" alt="Latest release"></a>
+  <a href="https://github.com/yipianguying/Pane/releases/latest"><img src="https://img.shields.io/github/v/release/yipianguying/Pane?style=flat-square&color=5874c9&label=release" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/Windows%20x64-11%20recommended%20%C2%B7%2010%20supported-5874c9?style=flat-square" alt="Windows x64: Windows 11 recommended, Windows 10 supported">
   <img src="https://img.shields.io/badge/UI-%E7%AE%80%E4%BD%93%20%C2%B7%20%E7%B9%81%E9%AB%94-5874c9?style=flat-square" alt="UI: Simplified and Traditional Chinese">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-5874c9?style=flat-square" alt="License GPL-3.0"></a>
@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="README.md">简体中文</a> · <b>English</b><br>
-  <a href="https://github.com/LBEILC/Pane/releases/latest"><b>Download</b></a> ·
+  <a href="https://github.com/yipianguying/Pane/releases/latest"><b>Download</b></a> ·
   <a href="#capabilities">Capabilities</a> ·
   <a href="#pane-cloud">Pane Cloud</a> ·
   <a href="#install">Install</a> ·
@@ -25,7 +25,8 @@
 <p align="center">
   A small resident app that brings a launcher, clipboard history, screenshots and mouse gestures together<br>
   in one frosted-glass interface — large corners, thin highlight edges, soft shadows, following the system light / dark theme.<br>
-  Only the features you actually use, with a low resident footprint.
+  Only the features you actually use, with a low resident footprint.<br>
+  <sub>This repository is a fork of <a href="https://github.com/LBEILC/Pane">LBEILC/Pane</a> with official Windows 10 2004+ support (verified on real hardware), kept in sync with upstream and tuned for low-spec PCs.</sub>
 </p>
 
 > [!NOTE]
@@ -94,7 +95,7 @@ Each block is a *capability* you can turn on or off in **Settings → Capabiliti
 
 **System**: Windows 11 x64 is recommended for the full frosted-glass look and screenshot experience. Windows 10 2004 (build 19041) or later x64 is supported: Pane switches to solid light / dark window backgrounds and GDI screenshots; recording, long screenshots, pins and other features all work (verified on a real Windows 10 machine in this fork). Frosted glass and system rounded corners are Windows 11 only and rendered as solid windows on Windows 10.
 
-1. Download `Pane-Setup-<version>.exe` (installer, recommended) or `Pane-Portable-<version>.zip` from [Releases](https://github.com/LBEILC/Pane/releases/latest).
+1. Download `Pane-Setup-<version>.exe` (installer, recommended) or `Pane-Portable-<version>.zip` from [Releases](https://github.com/yipianguying/Pane/releases/latest).
 2. The installer is not code-signed. If SmartScreen shows “Windows protected your PC”, click **More info → Run anyway**.
 3. The installer installs per user to `%LOCALAPPDATA%\Programs\Pane` without admin rights; data lives in `%APPDATA%\Pane`. The portable build keeps everything in a `data` folder next to the program.
 

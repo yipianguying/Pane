@@ -491,11 +491,11 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     async Task Refresh(string query)
     {
         pending?.Cancel();
-        if (attachment is { } a) { Render(new LauncherResult(AttachmentItems(a, query), false), query, attachmentMode: true); return; }
+        if (attachment is { } a) { RenderLater(new LauncherResult(AttachmentItems(a, query), false), query, attachmentMode: true); return; }
         var cts = pending = new CancellationTokenSource();
         bool partialShown = false;
         // 本地来源先到：先画；文件搜索回来再用完整结果补上（保留用户已经挪过的选中）
-        void Partial(LauncherResult r) => DispatcherQueue.TryEnqueue(() =>
+        void Partial(LauncherResult r) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             if (cts.IsCancellationRequested || partialShown) return;
             partialShown = true;
@@ -506,9 +506,18 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         catch (OperationCanceledException) { return; }
         if (cts.IsCancellationRequested) return;
         partialShown = true;   // 部分结果还在队列里没画的，就不画了
-        Render(result, query, attachmentMode: false, keepSelection: shownQuery == query.Trim());
+        RenderLater(result, query, attachmentMode: false, keepSelection: shownQuery == query.Trim(), token: cts);
         _ = Suggest(query.Trim(), cts);
     }
+
+    // 渲染排到低优先级：输入框先把这次按键的字符画出来（重建结果列表、同步布局不挡打字的第一帧），结果最多晚一帧。
+    // 搜索照旧立即开始，不加防抖（026 的结论不变：防抖会让结果比同类晚一截），只是让开画字符那一帧
+    void RenderLater(LauncherResult result, string query, bool attachmentMode, bool keepSelection = false, CancellationTokenSource? token = null)
+        => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (token?.IsCancellationRequested == true) return;
+            Render(result, query, attachmentMode, keepSelection);
+        });
 
     // ---------------- 网页搜索建议（037） ----------------
 

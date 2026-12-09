@@ -1,12 +1,12 @@
 <p align="center">
-<a href="https://github.com/LBEILC/Pane/releases/latest"><picture>
+<a href="https://github.com/yipianguying/Pane/releases/latest"><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.jpg">
   <img src="docs/images/hero-light.jpg" alt="Pane：Windows 11 上的磨砂玻璃效率工具。启动器、剪贴板、截图、鼠标手势、超级面板、AI、备忘录、分词、文件对话框跳转、批量重命名、定时关机，以及电脑、网页版和 iPhone 之间的 Pane 云同步" width="100%">
 </picture></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/LBEILC/Pane/releases/latest"><img src="https://img.shields.io/github/v/release/LBEILC/Pane?style=flat-square&color=5874c9&label=%E6%9C%80%E6%96%B0%E7%89%88" alt="最新版"></a>
+  <a href="https://github.com/yipianguying/Pane/releases/latest"><img src="https://img.shields.io/github/v/release/yipianguying/Pane?style=flat-square&color=5874c9&label=%E6%9C%80%E6%96%B0%E7%89%88" alt="最新版"></a>
   <img src="https://img.shields.io/badge/Windows%20x64-11%20%E6%8E%A8%E8%8D%90%20%C2%B7%2010%20%E6%94%AF%E6%8C%81-5874c9?style=flat-square" alt="Windows x64：推荐 Windows 11，支持 Windows 10">
   <img src="https://img.shields.io/badge/%E7%95%8C%E9%9D%A2-%E7%AE%80%E4%BD%93%20%C2%B7%20%E7%B9%81%E9%AB%94-5874c9?style=flat-square" alt="界面：简体 · 繁體">
   <a href="LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-GPL--3.0-5874c9?style=flat-square" alt="许可证 GPL-3.0"></a>
@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/LBEILC/Pane/releases/latest"><b>下载最新版</b></a> ·
+  <a href="https://github.com/yipianguying/Pane/releases/latest"><b>下载最新版</b></a> ·
   <a href="#能力">能力</a> ·
   <a href="#多端同步">Pane 云</a> ·
   <a href="#安装">安装</a> ·
@@ -26,7 +26,8 @@
 
 <p align="center">
   一个常驻的小程序，把「快速启动 / 搜索」「剪贴板历史」「截图」「鼠标手势」这几类工具合在一起<br>
-  界面是半透明的磨砂玻璃：大圆角、细高光边、柔和阴影，跟随系统深浅色；只做用得到的功能，常驻占用尽量低<br>
+  界面是半透明的磨砂玻璃：大圆角、细高光边、柔和阴影，跟随系统深浅色；  只做用得到的功能，常驻占用尽量低<br>
+  <sub>本仓库是 <a href="https://github.com/LBEILC/Pane">LBEILC/Pane</a> 的 fork：正式支持 Windows 10 2004+（真机验证），持续同步上游并针对低配置电脑做优化</sub><br>
   <sub>GitHub 下载较慢时，已有 Mirror酱 CDK 可以 <a href="https://mirrorchyan.com/zh/get-start?source=Pane">前往 Mirror酱 高速下载</a></sub>
 </p>
 
@@ -215,7 +216,7 @@
 | | |
 |---|---|
 | **系统** | **推荐 Windows 11**（x64），完整的磨砂玻璃效果和截图体验。**支持 Windows 10 2004（19041）及以上**（x64）：自动改用深浅色实底窗口和 GDI 截图，录屏、长截图、贴图等功能均可正常使用（本 fork 已在 Windows 10 真机验证）。磨砂玻璃、系统圆角等特效为 Windows 11 专属，Windows 10 上以实底窗口呈现 |
-| **下载** | 在 [Releases](https://github.com/LBEILC/Pane/releases/latest) 下载 **安装包** `Pane-Setup-<版本>.exe`（推荐），或 **便携版** `Pane-Portable-<版本>.zip`；不要下载 Source code |
+| **下载** | 在 [Releases](https://github.com/yipianguying/Pane/releases/latest) 下载 **安装包** `Pane-Setup-<版本>.exe`（推荐），或 **便携版** `Pane-Portable-<版本>.zip`；不要下载 Source code |
 | **安装** | 安装包默认装到 `%LOCALAPPDATA%\Programs\Pane`，只装给当前用户，不需要管理员权限；设置、剪贴板历史、手势配置在 `%APPDATA%\Pane`。便携版解压到一个单独的文件夹即可使用，数据都存在程序旁边的 `data` 文件夹中，可以放进 U 盘 |
 | **更新** | 有新版本时在后台下载，**设置 → 关于** 中显示这一版的更新内容，点击后重启更新；也可以设为下次启动时自动安装，或关闭自动更新。更新源可选 GitHub、Mirror酱 或 Pane 云。便携版不自动更新，有新版本时提示前往下载 |
 | **卸载** | 安装版在系统的「已安装的应用」中卸载；便携版直接删除文件夹 |
