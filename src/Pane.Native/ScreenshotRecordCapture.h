@@ -42,7 +42,9 @@ struct Capture {
         pool=Direct3D11CaptureFramePool::CreateFreeThreaded(graphics,DirectXPixelFormat::B8G8R8A8UIntNormalized,2,poolSize);
         session=pool.CreateCaptureSession(target);
         session.IsCursorCaptureEnabled(cursor);
-        session.IsBorderRequired(false);
+        // IsBorderRequired 在 IGraphicsCaptureSession3（Windows 11 22000+）。Windows 10 上接口不存在，
+        // 调用会抛异常并让整个录屏不可用；Win11 未取得用户授权时同样抛。Win10 系统反正必带系统边框，尽力而为即可。
+        try { session.IsBorderRequired(false); } catch (...) {}
         revoker=target.Closed(auto_revoke,[flag=closed](auto&&,auto&&) { flag->store(true); });
         session.StartCapture();
     }

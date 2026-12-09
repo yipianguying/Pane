@@ -12,7 +12,8 @@ namespace Pane.Services.Updates;
 
 internal sealed partial class UpdateService : IUpdateService, IDisposable
 {
-    internal static readonly Uri ProductionSource = new("https://api.github.com/repos/LBEILC/Pane/releases/latest");
+    // fork 更新源：检查本仓库的 Release，避免自动更新装回上游官方版本。
+    internal static readonly Uri ProductionSource = new("https://api.github.com/repos/yipianguying/Pane/releases/latest");
     readonly HttpClient http;
     readonly Uri source;
     readonly string directory;

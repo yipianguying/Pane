@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/LBEILC/Pane/releases/latest"><img src="https://img.shields.io/github/v/release/LBEILC/Pane?style=flat-square&color=5874c9&label=%E6%9C%80%E6%96%B0%E7%89%88" alt="最新版"></a>
-  <img src="https://img.shields.io/badge/Windows%20x64-11%20%E6%8E%A8%E8%8D%90%20%C2%B7%2010%20%E5%AE%9E%E9%AA%8C%E6%80%A7-5874c9?style=flat-square" alt="Windows x64：推荐 Windows 11，实验性兼容 Windows 10">
+  <img src="https://img.shields.io/badge/Windows%20x64-11%20%E6%8E%A8%E8%8D%90%20%C2%B7%2010%20%E6%94%AF%E6%8C%81-5874c9?style=flat-square" alt="Windows x64：推荐 Windows 11，支持 Windows 10">
   <img src="https://img.shields.io/badge/%E7%95%8C%E9%9D%A2-%E7%AE%80%E4%BD%93%20%C2%B7%20%E7%B9%81%E9%AB%94-5874c9?style=flat-square" alt="界面：简体 · 繁體">
   <a href="LICENSE"><img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-GPL--3.0-5874c9?style=flat-square" alt="许可证 GPL-3.0"></a>
   <a href="https://qm.qq.com/q/x1BlWfEO2e"><img src="https://img.shields.io/badge/QQ%20%E7%BE%A4-1131911368-5874c9?style=flat-square" alt="QQ 群 1131911368"></a>
@@ -214,7 +214,7 @@
 
 | | |
 |---|---|
-| **系统** | **推荐 Windows 11**（x64），完整的磨砂玻璃效果和截图体验。**实验性兼容 Windows 10 2004（19041）及以上**（x64）：自动改用深浅色实底窗口和 GDI 截图；尚未在 Windows 10 真机上逐项验证，优先保障 Windows 11 的体验，遇到问题欢迎[反馈](#交流与参与) |
+| **系统** | **推荐 Windows 11**（x64），完整的磨砂玻璃效果和截图体验。**支持 Windows 10 2004（19041）及以上**（x64）：自动改用深浅色实底窗口和 GDI 截图，录屏、长截图、贴图等功能均可正常使用（本 fork 已在 Windows 10 真机验证）。磨砂玻璃、系统圆角等特效为 Windows 11 专属，Windows 10 上以实底窗口呈现 |
 | **下载** | 在 [Releases](https://github.com/LBEILC/Pane/releases/latest) 下载 **安装包** `Pane-Setup-<版本>.exe`（推荐），或 **便携版** `Pane-Portable-<版本>.zip`；不要下载 Source code |
 | **安装** | 安装包默认装到 `%LOCALAPPDATA%\Programs\Pane`，只装给当前用户，不需要管理员权限；设置、剪贴板历史、手势配置在 `%APPDATA%\Pane`。便携版解压到一个单独的文件夹即可使用，数据都存在程序旁边的 `data` 文件夹中，可以放进 U 盘 |
 | **更新** | 有新版本时在后台下载，**设置 → 关于** 中显示这一版的更新内容，点击后重启更新；也可以设为下次启动时自动安装，或关闭自动更新。更新源可选 GitHub、Mirror酱 或 Pane 云。便携版不自动更新，有新版本时提示前往下载 |

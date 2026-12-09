@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/LBEILC/Pane/releases/latest"><img src="https://img.shields.io/github/v/release/LBEILC/Pane?style=flat-square&color=5874c9&label=release" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/Windows%20x64-11%20recommended%20%C2%B7%2010%20experimental-5874c9?style=flat-square" alt="Windows x64: Windows 11 recommended, Windows 10 experimental">
+  <img src="https://img.shields.io/badge/Windows%20x64-11%20recommended%20%C2%B7%2010%20supported-5874c9?style=flat-square" alt="Windows x64: Windows 11 recommended, Windows 10 supported">
   <img src="https://img.shields.io/badge/UI-%E7%AE%80%E4%BD%93%20%C2%B7%20%E7%B9%81%E9%AB%94-5874c9?style=flat-square" alt="UI: Simplified and Traditional Chinese">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-5874c9?style=flat-square" alt="License GPL-3.0"></a>
 </p>
@@ -92,7 +92,7 @@ Each block is a *capability* you can turn on or off in **Settings → Capabiliti
   <img src="docs/images/section-install-light.png" alt="03 / INSTALL" width="100%">
 </picture></p>
 
-**System**: Windows 11 x64 is recommended for the full frosted-glass look and screenshot experience. Windows 10 2004 (build 19041) or later x64 is supported **experimentally**: Pane switches to solid light / dark window backgrounds and GDI screenshots. It has not been verified item by item on real Windows 10 machines, so Windows 11 comes first — feedback is welcome.
+**System**: Windows 11 x64 is recommended for the full frosted-glass look and screenshot experience. Windows 10 2004 (build 19041) or later x64 is supported: Pane switches to solid light / dark window backgrounds and GDI screenshots; recording, long screenshots, pins and other features all work (verified on a real Windows 10 machine in this fork). Frosted glass and system rounded corners are Windows 11 only and rendered as solid windows on Windows 10.
 
 1. Download `Pane-Setup-<version>.exe` (installer, recommended) or `Pane-Portable-<version>.zip` from [Releases](https://github.com/LBEILC/Pane/releases/latest).
 2. The installer is not code-signed. If SmartScreen shows “Windows protected your PC”, click **More info → Run anyway**.
