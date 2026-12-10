@@ -511,13 +511,30 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     }
 
     // 渲染排到低优先级：输入框先把这次按键的字符画出来（重建结果列表、同步布局不挡打字的第一帧），结果最多晚一帧。
-    // 搜索照旧立即开始，不加防抖（026 的结论不变：防抖会让结果比同类晚一截），只是让开画字符那一帧
+    // 搜索照旧立即开始，不加防抖（026 的结论不变：防抖会让结果比同类晚一截），只是让开画字符那一帧。
+    // 排队合并（2026-12-10）：快速打字时，局部结果、完整结果、上一键还没画的渲染会叠在低优先级队列里，
+    // 全部执行就是每键两三次「重建全部容器 + 同步布局」，低配机上输入就是被这个拖卡的。
+    // 这里只保留最新的一份结果：队列里已有待画渲染时直接覆盖载荷，画的一次只画最新的；被取消的结果照旧不画。
+    LauncherResult? queuedResult;
+    string queuedQuery = "";
+    bool queuedAttachmentMode, queuedKeepSelection, renderQueued;
+    CancellationTokenSource? queuedToken;
     void RenderLater(LauncherResult result, string query, bool attachmentMode, bool keepSelection = false, CancellationTokenSource? token = null)
-        => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+    {
+        queuedResult = result; queuedQuery = query; queuedAttachmentMode = attachmentMode; queuedKeepSelection = keepSelection; queuedToken = token;
+        if (renderQueued) return;
+        renderQueued = true;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (token?.IsCancellationRequested == true) return;
-            Render(result, query, attachmentMode, keepSelection);
+            renderQueued = false;
+            if (queuedToken?.IsCancellationRequested == true) return;
+            var render = queuedResult!;
+            var renderQuery = queuedQuery;
+            bool renderAttachmentMode = queuedAttachmentMode, renderKeepSelection = queuedKeepSelection;
+            queuedResult = null; queuedToken = null;
+            Render(render, renderQuery, renderAttachmentMode, renderKeepSelection);
         });
+    }
 
     // ---------------- 网页搜索建议（037） ----------------
 

@@ -1,5 +1,6 @@
 bin/
 obj/
+.buildtools/
 *.user
 .vs/
 *.log

@@ -107,7 +107,9 @@ public sealed partial class App : Application
                 using var installer=System.Diagnostics.Process.Start(start)??throw new IOException(Strings.Setup_InstallerLaunchFailed);Shutdown();
             }, selectedSource:()=>Store.Current.Update.Source, portable:IsPortable);
             StartUpdates();/* 设计接线：软件内更新 */StartBackground();StartReleaseProbe();
-            timer=queue.CreateTimer();timer.Interval=TimeSpan.FromMilliseconds(8);timer.Tick+=(_,_)=>{try{Tick();}finally{if(!NeedsFrames)timer.Stop();}};timer.Start();
+            // 16ms（60Hz，与屏幕刷新对齐）已足够：弹簧改尺寸按 dt 积分、出现/收起动效由合成器关键帧驱动，
+        // 8ms 只是让每帧屏幕刷新跑两遍 Tick，低配机上白占输入线程；联控测试模式保持 8ms 轮询控制文件。
+        timer=queue.CreateTimer();timer.Interval=TimeSpan.FromMilliseconds(controlsEnabled?8:16);timer.Tick+=(_,_)=>{try{Tick();}finally{if(!NeedsFrames)timer.Stop();}};timer.Start();
         }catch(Exception e){ReportCrash(e);Shutdown();}
     }
     SetupHost? setupHost;
