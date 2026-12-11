@@ -107,15 +107,21 @@ internal interface ILauncherExecutor
 internal sealed class WindowsLauncherExecutor(Action<string> showPanel,Func<string,int,int>? copy=null):ILauncherExecutor
 {
     static readonly object logLock=new();
+    // 失败记录同时落两处：数据目录 logs\launcher.log 为主；它写不进去（被安全软件拦截、目录权限变化等）时
+    // 改写到临时目录，保证任何一次「打开失败」都留下原始返回码，不再无迹可查。
     static void LogFailure(int result,string? target)
     {
+        string line=$"{DateTime.UtcNow:O} result={result} target={(string.IsNullOrEmpty(target)?"-":target)}\n";
         try{lock(logLock){
             var directory=Path.Combine(Pane.Hosting.RuntimeMode.Current.DataDirectory,"logs");
             Directory.CreateDirectory(directory);
             var file=Path.Combine(directory,"launcher.log");
             if(File.Exists(file)&&new FileInfo(file).Length>=65536)File.Move(file,file+".old",true);
-            File.AppendAllText(file,$"{DateTime.UtcNow:O} result={result} target={(string.IsNullOrEmpty(target)?"-":target)}\n");
-        }}catch(IOException){}catch(UnauthorizedAccessException){}
+            File.AppendAllText(file,line);
+        }}
+        catch(Exception error){
+            try{File.AppendAllText(Path.Combine(Path.GetTempPath(),"Pane-launcher.log"),line+$"    dataLogError={error.GetType().Name}:{error.HResult:X8}\n");}catch(Exception){}
+        }
     }
     internal static void CheckResult(int result,string? target=null)
     {
@@ -123,6 +129,7 @@ internal sealed class WindowsLauncherExecutor(Action<string> showPanel,Func<stri
         LogFailure(result,target);
         if(result==-1223)throw new System.ComponentModel.Win32Exception(1223);
         if(result==-1460)throw new TimeoutException();
+        if(result==-170)throw new InvalidOperationException(Strings.Common_TryAgain);
         if(result<0)throw new System.ComponentModel.Win32Exception(-result);
         throw new InvalidOperationException(Strings.Common_SystemOperationFailed);
     }

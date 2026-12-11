@@ -31,12 +31,14 @@ class BoundedOpen {
         return 0;
     }
 public:
-    int run(std::function<int()> action,DWORD timeout=5000,bool* timedOut=nullptr){
+    // busy：槽位已满时置 true（返回值仍是 0，保持既有断言），上层据此区分「正在排队」和真正的失败。
+    int run(std::function<int()> action,DWORD timeout=5000,bool* timedOut=nullptr,bool* busy=nullptr){
         if(timedOut)*timedOut=false;
+        if(busy)*busy=false;
         const auto started=GetTickCount64();
         auto count=inFlight.load();
         do {
-            if(count>=4)return 0;
+            if(count>=4){if(busy)*busy=true;return 0;}
         } while(!inFlight.compare_exchange_weak(count,count+1));
         try {
             auto request=std::make_shared<Request>();

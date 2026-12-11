@@ -194,11 +194,20 @@ internal sealed partial class LauncherSearch:IAppLauncher,ILauncherItemActions,I
         };
         return section == null || settings.SectionMode(section) != LauncherSectionMode.Hidden;
     }
+    // 每次按键的局部结果和完整结果各要用一次按 Id 查应用的字典；快照不变时复用同一份，不再每键重建几百项。
+    volatile LauncherSnapshot? lookupSnapshot;Dictionary<string,IndexedApp>? lookupApps;
+    Dictionary<string,IndexedApp> AppLookup(LauncherSnapshot snapshot){
+        var cached=lookupApps;
+        if(ReferenceEquals(lookupSnapshot,snapshot)&&cached is not null)return cached;
+        var table=snapshot.Apps.ToDictionary(a=>a.Id);
+        lookupApps=table;lookupSnapshot=snapshot;
+        return table;
+    }
     async Task<LauncherResult> Result(IReadOnlyList<LauncherItem>[] groups, SourceContext context, SelectionBatch batch, CancellationToken token)
     {
         var rows=groups.SelectMany(g=>g).Where(item=>store.Current.Clipboard.Enabled||item.Id!="command:clipboard").ToArray();
         bool dark=Pane.Services.Icons.IconTheme.IsDark(store.Current.General.Theme);
-        var apps=context.Snapshot.Apps.ToDictionary(a=>a.Id);
+        var apps=AppLookup(context.Snapshot);
         if(context.Snapshot.IconSettingsKey==lastIcons)
             for(int i=0;i<rows.Length;i++)if(apps.TryGetValue(rows[i].Id,out var app)){var path=dark?app.DarkIcon:app.LightIcon;if(path!=null&&File.Exists(path))rows[i]=rows[i] with{Icon=new("app",path)};}
         var learned=await ApplyLearningAsync(rows,batch,context,token).ConfigureAwait(false);

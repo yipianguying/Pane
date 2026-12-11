@@ -515,6 +515,19 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     // 排队合并（2026-12-10）：快速打字时，局部结果、完整结果、上一键还没画的渲染会叠在低优先级队列里，
     // 全部执行就是每键两三次「重建全部容器 + 同步布局」，低配机上输入就是被这个拖卡的。
     // 这里只保留最新的一份结果：队列里已有待画渲染时直接覆盖载荷，画的一次只画最新的；被取消的结果照旧不画。
+    // 记录最近一次真正画到界面上的结果：文件搜索回来后的完整结果若与已画的局部结果完全一样（没有文件命中时最常见），
+    // 就不再重建一遍列表；这是低配机上每键第二次「重建全部容器 + 同步布局」的来源。
+    LauncherResult? drawn;
+    string drawnQuery = "";
+    static bool SameResult(LauncherResult a,LauncherResult b){
+        if(a.IsHome!=b.IsHome||a.FileTotal!=b.FileTotal||a.Preferred!=b.Preferred||a.Items.Count!=b.Items.Count)return false;
+        for(int i=0;i<a.Items.Count;i++){
+            var x=a.Items[i];var y=b.Items[i];
+            if(x.Id!=y.Id||x.Title!=y.Title||x.Subtitle!=y.Subtitle||x.Icon!=y.Icon||x.Hotkey!=y.Hotkey
+                ||!(x.Highlights??[]).SequenceEqual(y.Highlights??[]))return false;
+        }
+        return true;
+    }
     LauncherResult? queuedResult;
     string queuedQuery = "";
     bool queuedAttachmentMode, queuedKeepSelection, renderQueued;
@@ -532,6 +545,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
             var renderQuery = queuedQuery;
             bool renderAttachmentMode = queuedAttachmentMode, renderKeepSelection = queuedKeepSelection;
             queuedResult = null; queuedToken = null;
+            // 界面上已经是这份结果（同一次输入、同样的条目）：只更新记录，不重建列表。
+            if (!renderAttachmentMode && menuItem is null && drawn is { } shown && drawnQuery == renderQuery.Trim() && SameResult(shown, render)) { lastResult = render; return; }
             Render(render, renderQuery, renderAttachmentMode, renderKeepSelection);
         });
     }
@@ -718,6 +733,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     void Render(LauncherResult result, string query, bool attachmentMode, bool keepSelection = false)
     {
         if (menuItem is not null) { lastResult = result; return; }   // 列着操作时晚到的结果先记下，Esc 回去再画
+        drawn = result; drawnQuery = query.Trim();
         // 停用的能力不出现在结果里（055）：「批量重命名」「剪贴板」这两条命令
         if (!ModuleGate.On(Contracts.ModuleIds.Rename) || !ModuleGate.On(Contracts.ModuleIds.Clipboard))
             result = result with { Items = result.Items.Where(i => !(i.Kind == LauncherItemKind.Command && (i.Id == "rename" && !ModuleGate.On(Contracts.ModuleIds.Rename) || i.Id == "command:clipboard" && !ModuleGate.On(Contracts.ModuleIds.Clipboard)))).ToList() };

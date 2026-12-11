@@ -200,6 +200,20 @@ API int PaneEverythingPage(const wchar_t* query,int offset,int limit,int sort,Fi
  return queryPage(endpoint(),query,offset,limit,sort,callback,total,timeout,cancel,info);
 }
 namespace {
+// 「打开方式」对话框在自己的线程里运行：调用方立即得到已受理，用户选多久都不会占用打开槽位。
+DWORD WINAPI openWithDialog(void* parameter){
+ auto* request=static_cast<std::wstring*>(parameter);
+ HMODULE module=nullptr;
+ GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,reinterpret_cast<LPCWSTR>(&openWithDialog),&module);
+ {
+  Apartment apartment;
+  OPENASINFO info{request->c_str(),nullptr,static_cast<OPEN_AS_INFO_FLAGS>(OAIF_EXEC|OAIF_ALLOW_REGISTRATION|OAIF_REGISTER_EXT)};
+  SHOpenWithDialog(nullptr,&info);
+ }
+ delete request;
+ if(module)FreeLibraryAndExitThread(module,0);
+ return 0;
+}
 int launcherOpen(const wchar_t* target,int packaged){
  Apartment apartment;AllowSetForegroundWindow(ASFW_ANY);
  if(packaged){ComPtr<IApplicationActivationManager> manager;DWORD pid=0;if(FAILED(CoCreateInstance(CLSID_ApplicationActivationManager,nullptr,CLSCTX_LOCAL_SERVER,IID_PPV_ARGS(&manager))))return 0;CoAllowSetForegroundWindow(manager.Get(),nullptr);auto hr=manager->ActivateApplication(target,nullptr,AO_NONE,&pid);if(SUCCEEDED(hr)&&pid)AllowSetForegroundWindow(pid);return SUCCEEDED(hr);}
@@ -226,7 +240,7 @@ int launcherOpen(const wchar_t* target,int packaged){
  }
  SHELLEXECUTEINFOW info{sizeof(info)};info.fMask=SEE_MASK_NOCLOSEPROCESS|SEE_MASK_NOASYNC|SEE_MASK_FLAG_NO_UI;info.lpVerb=L"open";info.lpFile=target;info.lpDirectory=directory.empty()?nullptr:directory.c_str();info.nShow=SW_SHOWNORMAL;
  PIDLIST_ABSOLUTE item=nullptr;if(wcsncmp(target,L"::",2)==0&&SUCCEEDED(SHParseDisplayName(target,nullptr,&item,0,nullptr))){info.fMask|=SEE_MASK_IDLIST;info.lpIDList=item;info.lpFile=nullptr;}
- bool ok=false;DWORD error=ERROR_SUCCESS;
+ bool ok=false;DWORD error=ERROR_SUCCESS;INT_PTR shellError=0;
  auto action=pane::LauncherOpenAction::Open;
  while(action!=pane::LauncherOpenAction::Stop){
   info.lpVerb=pane::launcherOpenVerb(action);
@@ -234,12 +248,48 @@ int launcherOpen(const wchar_t* target,int packaged){
   info.fMask=pane::launcherOpenShowsDialog(action)?info.fMask&~SEE_MASK_FLAG_NO_UI:info.fMask|SEE_MASK_FLAG_NO_UI;
   info.hInstApp=nullptr;info.hProcess=nullptr;
   SetLastError(ERROR_SUCCESS);ok=ShellExecuteExW(&info)!=0;error=ok?ERROR_SUCCESS:GetLastError();
-  auto next=pane::nextLauncherOpenAction(action,ok,error,reinterpret_cast<INT_PTR>(info.hInstApp),wcsncmp(target,L"::",2)==0);
+  shellError=ok?0:reinterpret_cast<INT_PTR>(info.hInstApp);
+  auto next=pane::nextLauncherOpenAction(action,ok,error,shellError,wcsncmp(target,L"::",2)==0);
   if(info.hProcess){if(ok)AllowSetForegroundWindow(GetProcessId(info.hProcess));CloseHandle(info.hProcess);}
   action=next;
  }
+ // shell: 开头的位置（含未打包应用在「应用」文件夹里的条目）：部分 Windows 10 不接受字符串形式，
+ // 改用解析出的项目列表重试，与在资源管理器里双击同一项一致。
+ const bool shellTarget=wcsncmp(target,L"::",2)==0||_wcsnicmp(target,L"shell:",6)==0;
+ if(!ok&&shellTarget&&!(info.fMask&SEE_MASK_IDLIST)){
+  PIDLIST_ABSOLUTE parsed=nullptr;
+  if(SUCCEEDED(SHParseDisplayName(target,nullptr,&parsed,0,nullptr))){
+   info.fMask|=SEE_MASK_IDLIST;info.lpIDList=parsed;info.lpFile=nullptr;info.lpVerb=L"open";info.hInstApp=nullptr;info.hProcess=nullptr;
+   SetLastError(ERROR_SUCCESS);ok=ShellExecuteExW(&info)!=0;error=ok?ERROR_SUCCESS:GetLastError();shellError=ok?0:reinterpret_cast<INT_PTR>(info.hInstApp);
+   if(info.hProcess){if(ok)AllowSetForegroundWindow(GetProcessId(info.hProcess));CloseHandle(info.hProcess);info.hProcess=nullptr;}
+   CoTaskMemFree(parsed);
+  }
+  // 最后交给资源管理器（它认识所有 shell: 位置）；进程启动即视为已受理。
+  if(!ok){
+   wchar_t windows[32768]{};UINT length=GetWindowsDirectoryW(windows,32768);
+   if(length&&length<32768){
+    std::wstring explorer=std::wstring(windows)+L"\\explorer.exe",command=L"\""+explorer+L"\" \""+target+L"\"";
+    STARTUPINFOW startup{sizeof(startup)};PROCESS_INFORMATION process{};
+    if(CreateProcessW(explorer.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&process)){
+     AllowSetForegroundWindow(process.dwProcessId);CloseHandle(process.hThread);CloseHandle(process.hProcess);ok=true;
+    }
+   }
+  }
+ }
+ error=pane::launcherOpenError(error,shellError);
  CoTaskMemFree(item);
  if(ok)return 1;
+ // 没有默认程序的文件：openas 仍未弹出时，直接调系统「打开方式」对话框。对话框独立于本次打开，
+ // 不占打开槽位，也不会因为用户挑选较久被当成超时。
+ if(error==ERROR_NO_ASSOCIATION&&!shellTarget){
+  auto* request=new std::wstring(target);HMODULE module=nullptr;
+  if(GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,reinterpret_cast<LPCWSTR>(&openWithDialog),&module)){
+   HANDLE thread=CreateThread(nullptr,0,openWithDialog,request,0,nullptr);
+   if(thread){CloseHandle(thread);return 1;}
+   FreeLibrary(module);
+  }
+  delete request;
+ }
  // 透传精确 Win32 错误码（超时/无关联/拒绝访问等），供上层区分失败原因；取消仍保留 -1223。
  return error!=ERROR_SUCCESS?-static_cast<int>(error):0;
 }
@@ -295,12 +345,13 @@ API int PaneLauncherOpen(const wchar_t* target,int packaged){
  // 保持工作槽存活到进程结束，超时任务仍可能引用它。
  static auto* operation=new BoundedOpen;
  // 模式 2 只由内置系统组件入口使用，允许用户在 UAC 中停留；普通文件放宽到 15 秒，
- // 避免 Win10 慢应用（Electron/IDE）、SmartScreen 或 UAC 弹窗超过旧 5 秒上限被误判失败。
- try {
-  bool timedOut=false;
-  int rc=operation->run([value=std::wstring(target),packaged]{return launcherOpen(value.c_str(),packaged==1);},packaged==2?INFINITE:15000,&timedOut);
-  return timedOut?-static_cast<int>(ERROR_TIMEOUT):rc;
- }
+  // 避免 Win10 慢应用（Electron/IDE）、SmartScreen 或 UAC 弹窗超过旧 5 秒上限被误判失败。
+  try {
+  bool timedOut=false,busy=false;
+  int rc=operation->run([value=std::wstring(target),packaged]{return launcherOpen(value.c_str(),packaged==1);},packaged==2?INFINITE:15000,&timedOut,&busy);
+  // 槽位已满（之前的打开还卡在系统调用里）与超时、失败分开上报，上层提示「稍后重试」而不是笼统的失败。
+  return busy?-static_cast<int>(ERROR_BUSY):timedOut?-static_cast<int>(ERROR_TIMEOUT):rc;
+  }
  catch(...) {return 0;}
 }
 API int PaneLauncherReveal(const wchar_t* path){Apartment apartment;PIDLIST_ABSOLUTE item=nullptr;if(FAILED(SHParseDisplayName(path,nullptr,&item,0,nullptr)))return 0;auto hr=SHOpenFolderAndSelectItems(item,0,nullptr,0);CoTaskMemFree(item);return SUCCEEDED(hr);}

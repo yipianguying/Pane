@@ -30,5 +30,13 @@ try{
   check(nextLauncherOpenAction(A::Stop,success,error,SE_ERR_NOASSOC,false)==A::Stop,"stopped stays stopped");
  }
  check(nextLauncherOpenAction(A::Open,false,ERROR_NO_ASSOCIATION,SE_ERR_NOASSOC,true)==A::Stop,"shell location unchanged");
+ // GetLastError 为 0 的失败按 hInstApp 兼容码还原成精确错误，不再折叠成「系统未能完成操作」。
+ check(launcherOpenError(ERROR_NO_ASSOCIATION,SE_ERR_NOASSOC)==ERROR_NO_ASSOCIATION,"precise error kept");
+ check(launcherOpenError(ERROR_SUCCESS,SE_ERR_NOASSOC)==ERROR_NO_ASSOCIATION,"missing association mapped");
+ check(launcherOpenError(ERROR_SUCCESS,SE_ERR_ASSOCINCOMPLETE)==ERROR_NO_ASSOCIATION,"incomplete association mapped");
+ check(launcherOpenError(ERROR_SUCCESS,SE_ERR_ACCESSDENIED)==ERROR_ACCESS_DENIED,"access denied mapped");
+ check(launcherOpenError(ERROR_SUCCESS,2)==ERROR_FILE_NOT_FOUND,"file not found mapped");
+ check(launcherOpenError(ERROR_SUCCESS,0)==ERROR_GEN_FAILURE,"unknown failure is still an error");
+ check(launcherOpenError(ERROR_SUCCESS,SE_ERR_OOM)==ERROR_NOT_ENOUGH_MEMORY,"out of memory mapped");
  printf("PASS launcher open policy assertions=%d; shellExecutions=0; windows=0\n",checks);return 0;
  }catch(const std::exception& e){printf("FAIL %s\n",e.what());return 1;}}
