@@ -106,12 +106,31 @@ internal interface ILauncherExecutor
 }
 internal sealed class WindowsLauncherExecutor(Action<string> showPanel,Func<string,int,int>? copy=null):ILauncherExecutor
 {
-    internal static void CheckResult(int result){if(result==-1223)throw new System.ComponentModel.Win32Exception(1223);if(result==0)throw new InvalidOperationException(Strings.Common_SystemOperationFailed);}
-    static Task Run(Func<int> action,CancellationToken token)=>Task.Run(()=>{token.ThrowIfCancellationRequested();CheckResult(action());},token);
-    public Task OpenAsync(string target,bool packaged,CancellationToken token)=>Run(()=>LauncherNative.PaneLauncherOpen(target,packaged?1:0),token);
+    static readonly object logLock=new();
+    static void LogFailure(int result,string? target)
+    {
+        try{lock(logLock){
+            var directory=Path.Combine(Pane.Hosting.RuntimeMode.Current.DataDirectory,"logs");
+            Directory.CreateDirectory(directory);
+            var file=Path.Combine(directory,"launcher.log");
+            if(File.Exists(file)&&new FileInfo(file).Length>=65536)File.Move(file,file+".old",true);
+            File.AppendAllText(file,$"{DateTime.UtcNow:O} result={result} target={(string.IsNullOrEmpty(target)?"-":target)}\n");
+        }}catch(IOException){}catch(UnauthorizedAccessException){}
+    }
+    internal static void CheckResult(int result,string? target=null)
+    {
+        if(result==1)return;
+        LogFailure(result,target);
+        if(result==-1223)throw new System.ComponentModel.Win32Exception(1223);
+        if(result==-1460)throw new TimeoutException();
+        if(result<0)throw new System.ComponentModel.Win32Exception(-result);
+        throw new InvalidOperationException(Strings.Common_SystemOperationFailed);
+    }
+    static Task Run(Func<int> action,CancellationToken token,string? target=null)=>Task.Run(()=>{token.ThrowIfCancellationRequested();CheckResult(action(),target);},token);
+    public Task OpenAsync(string target,bool packaged,CancellationToken token)=>Run(()=>LauncherNative.PaneLauncherOpen(target,packaged?1:0),token,target);
     // 内置系统组件可能等待用户回应 UAC；保留普通文件打开的超时，组件不按该超时判失败。
-    public Task OpenComponentAsync(string target,CancellationToken token)=>Run(()=>LauncherNative.PaneLauncherOpen(target,2),token);
-    public Task RevealAsync(string path,CancellationToken token)=>Run(()=>LauncherNative.PaneLauncherReveal(path),token);
+    public Task OpenComponentAsync(string target,CancellationToken token)=>Run(()=>LauncherNative.PaneLauncherOpen(target,2),token,target);
+    public Task RevealAsync(string path,CancellationToken token)=>Run(()=>LauncherNative.PaneLauncherReveal(path),token,path);
     public Task CopyAsync(string value,CancellationToken token)=>Run(()=>(copy??LauncherNative.PaneLauncherCopy)(value,0),token);
     public Task CommandAsync(string id,CancellationToken token)
     {

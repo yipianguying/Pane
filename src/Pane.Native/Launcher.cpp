@@ -217,18 +217,31 @@ int launcherOpen(const wchar_t* target,int packaged){
   if(!CreateProcessW(explorer.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,nullptr,&startup,&process))return 0;
   AllowSetForegroundWindow(process.dwProcessId);CloseHandle(process.hThread);CloseHandle(process.hProcess);return 1;
  }
- SHELLEXECUTEINFOW info{sizeof(info)};info.fMask=SEE_MASK_NOCLOSEPROCESS|SEE_MASK_NOASYNC|SEE_MASK_FLAG_NO_UI;info.lpVerb=L"open";info.lpFile=target;info.nShow=SW_SHOWNORMAL;
+ // 本地文件以父目录作为工作目录，避免便携程序或脚本继承 Pane 安装目录。
+ std::wstring directory;
+ if(wcsncmp(target,L"::",2)!=0&&_wcsnicmp(target,L"shell:",6)!=0&&wcsstr(target,L"://")==nullptr){
+  std::error_code ec;
+  auto parent=std::filesystem::path(target).parent_path();
+  if(!parent.empty()&&std::filesystem::is_directory(parent,ec))directory=parent.wstring();
+ }
+ SHELLEXECUTEINFOW info{sizeof(info)};info.fMask=SEE_MASK_NOCLOSEPROCESS|SEE_MASK_NOASYNC|SEE_MASK_FLAG_NO_UI;info.lpVerb=L"open";info.lpFile=target;info.lpDirectory=directory.empty()?nullptr:directory.c_str();info.nShow=SW_SHOWNORMAL;
  PIDLIST_ABSOLUTE item=nullptr;if(wcsncmp(target,L"::",2)==0&&SUCCEEDED(SHParseDisplayName(target,nullptr,&item,0,nullptr))){info.fMask|=SEE_MASK_IDLIST;info.lpIDList=item;info.lpFile=nullptr;}
  bool ok=false;DWORD error=ERROR_SUCCESS;
  auto action=pane::LauncherOpenAction::Open;
  while(action!=pane::LauncherOpenAction::Stop){
-  info.lpVerb=pane::launcherOpenVerb(action);info.hInstApp=nullptr;info.hProcess=nullptr;
+  info.lpVerb=pane::launcherOpenVerb(action);
+  // openas 重试必须允许系统弹出「打开方式」对话框，否则无关联时仍静默失败。
+  info.fMask=pane::launcherOpenShowsDialog(action)?info.fMask&~SEE_MASK_FLAG_NO_UI:info.fMask|SEE_MASK_FLAG_NO_UI;
+  info.hInstApp=nullptr;info.hProcess=nullptr;
   SetLastError(ERROR_SUCCESS);ok=ShellExecuteExW(&info)!=0;error=ok?ERROR_SUCCESS:GetLastError();
   auto next=pane::nextLauncherOpenAction(action,ok,error,reinterpret_cast<INT_PTR>(info.hInstApp),wcsncmp(target,L"::",2)==0);
   if(info.hProcess){if(ok)AllowSetForegroundWindow(GetProcessId(info.hProcess));CloseHandle(info.hProcess);}
   action=next;
  }
- CoTaskMemFree(item);return !ok&&error==ERROR_CANCELLED?-ERROR_CANCELLED:static_cast<int>(ok);
+ CoTaskMemFree(item);
+ if(ok)return 1;
+ // 透传精确 Win32 错误码（超时/无关联/拒绝访问等），供上层区分失败原因；取消仍保留 -1223。
+ return error!=ERROR_SUCCESS?-static_cast<int>(error):0;
 }
 }
 namespace {
@@ -281,8 +294,13 @@ API int PaneLauncherOpen(const wchar_t* target,int packaged){
  if(!target||!*target)return 0;
  // 保持工作槽存活到进程结束，超时任务仍可能引用它。
  static auto* operation=new BoundedOpen;
- // 模式 2 只由内置系统组件入口使用，允许用户在 UAC 中停留；普通文件仍受 5 秒上限保护。
- try {return operation->run([value=std::wstring(target),packaged]{return launcherOpen(value.c_str(),packaged==1);},packaged==2?INFINITE:5000);}
+ // 模式 2 只由内置系统组件入口使用，允许用户在 UAC 中停留；普通文件放宽到 15 秒，
+ // 避免 Win10 慢应用（Electron/IDE）、SmartScreen 或 UAC 弹窗超过旧 5 秒上限被误判失败。
+ try {
+  bool timedOut=false;
+  int rc=operation->run([value=std::wstring(target),packaged]{return launcherOpen(value.c_str(),packaged==1);},packaged==2?INFINITE:15000,&timedOut);
+  return timedOut?-static_cast<int>(ERROR_TIMEOUT):rc;
+ }
  catch(...) {return 0;}
 }
 API int PaneLauncherReveal(const wchar_t* path){Apartment apartment;PIDLIST_ABSOLUTE item=nullptr;if(FAILED(SHParseDisplayName(path,nullptr,&item,0,nullptr)))return 0;auto hr=SHOpenFolderAndSelectItems(item,0,nullptr,0);CoTaskMemFree(item);return SUCCEEDED(hr);}

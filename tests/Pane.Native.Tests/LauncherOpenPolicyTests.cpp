@@ -14,7 +14,9 @@ try{
  using namespace pane;
  using A=LauncherOpenAction;
  check(wcscmp(launcherOpenVerb(A::Open),L"open")==0,"first verb is open");
- check(launcherOpenVerb(A::Default)==nullptr,"retry uses default verb");
+ check(wcscmp(launcherOpenVerb(A::Default),L"openas")==0,"retry uses openas verb");
+ check(launcherOpenShowsDialog(A::Open)==false,"first attempt keeps NO_UI");
+ check(launcherOpenShowsDialog(A::Default)==true,"retry shows open-with dialog");
  check(nextLauncherOpenAction(A::Open,true,ERROR_NO_ASSOCIATION,SE_ERR_NOASSOC,false)==A::Stop,"success never retries");
  check(nextLauncherOpenAction(A::Open,false,ERROR_NO_ASSOCIATION,SE_ERR_NOASSOC,false)==A::Default,"no association retries");
  check(nextLauncherOpenAction(A::Open,false,ERROR_NO_ASSOCIATION,0,false)==A::Default,"precise error suffices");

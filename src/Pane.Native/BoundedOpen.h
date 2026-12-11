@@ -31,7 +31,8 @@ class BoundedOpen {
         return 0;
     }
 public:
-    int run(std::function<int()> action,DWORD timeout=5000){
+    int run(std::function<int()> action,DWORD timeout=5000,bool* timedOut=nullptr){
+        if(timedOut)*timedOut=false;
         const auto started=GetTickCount64();
         auto count=inFlight.load();
         do {
@@ -50,7 +51,10 @@ public:
             parameter.release();CloseHandle(thread);
             auto elapsed=GetTickCount64()-started;
             DWORD remaining=elapsed>=timeout?0:timeout-static_cast<DWORD>(elapsed);
-            return WaitForSingleObject(request->done,remaining)==WAIT_OBJECT_0?request->result:0;
+            // 超时不取消系统调用；通过 timedOut 让上层能区分超时与其他失败。
+            if(WaitForSingleObject(request->done,remaining)==WAIT_OBJECT_0)return request->result;
+            if(timedOut)*timedOut=true;
+            return 0;
         } catch(...) {inFlight.fetch_sub(1);return 0;}
     }
 };
