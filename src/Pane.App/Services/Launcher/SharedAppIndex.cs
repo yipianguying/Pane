@@ -86,7 +86,7 @@ internal sealed class SharedAppIndex : IAppIndex, IDisposable
                 Started?.Invoke();
                 var value = await Backend.BuildAsync(store.Current.Launcher.Favorites, stop.Token).ConfigureAwait(false);
                 Published?.Invoke(value);
-                GC.Collect(2, GCCollectionMode.Aggressive, true, true);
+                // 索引与输入框共享进程，交由运行时安排回收，避免强制压缩堆暂停输入。
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
             catch (OperationCanceledException) { Failed?.Invoke("Timeout"); }

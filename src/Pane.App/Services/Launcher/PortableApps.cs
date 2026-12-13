@@ -10,6 +10,8 @@ internal sealed partial class LauncherSearch:IPortableAppsStatus
     event EventHandler? IPortableAppsStatus.Changed {add=>PortableChanged+=value;remove=>PortableChanged-=value;}
     public PortableStatus Get(string path)
     {
+        // 从重建排队到最后一次发布完成，旧快照中的数量都不能视为最终结果。
+        if(AppIndex.Rebuilding)return new(PortableScanState.Scanning,0);
         lock(sync)return portableStatus.GetValueOrDefault(path)??new(PortableScanState.Scanning,0);
     }
     void MarkPortableScanning()
