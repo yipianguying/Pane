@@ -117,8 +117,9 @@ public sealed partial class LauncherRow : INotifyPropertyChanged
     static readonly Dictionary<string, BitmapImage> pictures = new(StringComparer.OrdinalIgnoreCase);
     static ImageSource? Load(string? path)
     {
-        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
+        if (string.IsNullOrEmpty(path)) return null;
         if (pictures.TryGetValue(path, out var cached)) return cached;
+        if (!File.Exists(path)) return null;
         if (pictures.Count > 300) pictures.Clear();
         var image = new BitmapImage { DecodePixelWidth = 80, DecodePixelType = DecodePixelType.Logical, UriSource = new Uri(path) };
         pictures[path] = image;
@@ -140,7 +141,13 @@ public enum LauncherSectionKind { List, Tiles, Calc }
 public sealed partial class LauncherSection : INotifyPropertyChanged
 {
     public LauncherSection(string label, LauncherSectionKind kind, List<LauncherRow> rows) { Label = label; Kind = kind; Rows = rows; }
-    public string Label { get; }
+    public string Label { get; private set; }
+    internal void SetLabel(string label)
+    {
+        if (Label == label) return;
+        Label = label;
+        Changed(nameof(Label));
+    }
     public string? GroupId { get; init; }
     public LauncherSectionKind Kind { get; }
     public List<LauncherRow> Rows { get; }

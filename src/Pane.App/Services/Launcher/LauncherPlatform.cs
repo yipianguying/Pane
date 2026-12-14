@@ -38,6 +38,23 @@ internal sealed record AppIndex(IndexedApp[] Apps,IndexMetrics Metrics);
 internal interface IAppCatalog { AppIndex Build(PinyinTable table,CancellationToken token); }
 internal sealed class WindowsAppCatalog(string directory,IReadOnlyList<IIconProcessingStep>? steps=null,Pane.Settings.PortableEntry[]? portable=null):IAppCatalog
 {
+    // Win10 的 AppsFolder 在 ShellExecuteExW 内可能一直不返回。直接打开原快捷方式，
+    // 让 Shell 保留工作目录、原始引号和运行方式；绝不在超时后再启动第二次。
+    internal static string LaunchEntry(CatalogEntry[] rows, bool windows10)
+    {
+        var app = rows[0];
+        if (app.Id.Contains('!')) return app.Id;
+        if (!windows10 || app.Source != 0 || !app.Parsing.StartsWith(@"shell:AppsFolder\", StringComparison.OrdinalIgnoreCase))
+            return app.Parsing;
+
+        static bool IsLink(string? path) => !string.IsNullOrEmpty(path) && Path.IsPathFullyQualified(path)
+            && path.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);
+        if (IsLink(app.StartLink)) return app.StartLink!;
+        // 同名、同 exe 的入口可能指向不同配置。只有参数也逐字相同时才可替代。
+        return rows.FirstOrDefault(r => r.Source == 1 && IsLink(r.Parsing) && app.Target.Length > 0
+            && string.Equals(r.Target, app.Target, StringComparison.OrdinalIgnoreCase) && r.Args == app.Args)?.Parsing ?? app.Parsing;
+    }
+
     internal static string DisplayName(string name,string id,bool packaged){
         if(!packaged)return name;
         int end=id.IndexOf('!');
@@ -83,7 +100,8 @@ internal sealed class WindowsAppCatalog(string directory,IReadOnlyList<IIconProc
                 if(LauncherNative.PaneLauncherResolveEntry(parsing,resolved,arguments,resource,out int iconIndex,startLink)==1){if(resolved.Length>0)target=resolved.ToString();args=arguments.ToString();}
                 if(SecondaryAppNames.Auxiliary(name,target,registered)){filtered++;return;}
                 candidates.Add(new(name,id,target,args,parsing,source,stable,resource.ToString(),iconIndex) {
-                    StartMenuFolder=StartFolder(source==1 ? parsing : startLink.ToString(),roots)
+                    StartMenuFolder=StartFolder(source==1 ? parsing : startLink.ToString(),roots),
+                    StartLink=source==0 && startLink.Length>0 ? startLink.ToString() : null
                 });
             }catch(Exception e){failure=e;}
         };
@@ -107,7 +125,8 @@ internal sealed class WindowsAppCatalog(string directory,IReadOnlyList<IIconProc
             if(iconResult!=1)iconFailures[iconResult]=iconFailures.GetValueOrDefault(iconResult)+1;
             if(image!=null){foreach(var step in steps??[])image=step.Process(image,token);icons++;}
             var origin=app.Source==2?scan.Candidates.First(c=>c.Row==app):null;
-            apps.Add(new(group.StableId,table.Create(DisplayName(app.Name,app.Id,packaged)),packaged?app.Id:app.Parsing,packaged,image){StartMenuFolder=group.Rows.Select(r=>r.StartMenuFolder).FirstOrDefault(f=>f!=null),SecondaryNames=SecondaryAppNames.Collect(table,DisplayName(app.Name,app.Id,packaged),app.Target,packaged),Target=app.Target,Arguments=app.Args.Length==0?[]:WindowsCommandLine.Split("placeholder.exe "+app.Args)[1..],PortablePath=origin?.Owner,PortableKind=origin?.Kind});
+            var launch=LaunchEntry(group.Rows,!OperatingSystem.IsWindowsVersionAtLeast(10,0,22000));
+            apps.Add(new(group.StableId,table.Create(DisplayName(app.Name,app.Id,packaged)),launch,packaged,image){StartMenuFolder=group.Rows.Select(r=>r.StartMenuFolder).FirstOrDefault(f=>f!=null),SecondaryNames=SecondaryAppNames.Collect(table,DisplayName(app.Name,app.Id,packaged),app.Target,packaged),Target=app.Target,Arguments=app.Args.Length==0?[]:WindowsCommandLine.Split("placeholder.exe "+app.Args)[1..],PortablePath=origin?.Owner,PortableKind=origin?.Kind});
             evidence.Add(new(app.Name,AppDeduplication.Key(app),group.Rows.Select(g=>g.Name).ToArray(),app.IconResource,app.IconIndex,width,height,direct));
         }
         File.WriteAllText(Path.Combine(directory,"catalog-evidence.json"),System.Text.Json.JsonSerializer.Serialize(evidence,CatalogEvidenceJson.Default.ListCatalogEvidence));

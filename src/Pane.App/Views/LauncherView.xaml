@@ -152,7 +152,7 @@
                     <Grid Background="Transparent" ToolTipService.ToolTip="{x:Bind FoldTip}"
                           Tapped="{x:Bind OnHeaderTapped}" PointerEntered="{x:Bind OnHeaderEntered}" PointerExited="{x:Bind OnHeaderExited}">
                         <StackPanel Orientation="Horizontal" Spacing="2">
-                            <TextBlock Style="{StaticResource PaneGroupLabel}" Text="{x:Bind Label}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Padding="12,8,0,4"/>
+                            <TextBlock Style="{StaticResource PaneGroupLabel}" Text="{x:Bind Label, Mode=OneWay}" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" Padding="12,8,0,4"/>
                             <c:PaneIcon Width="12" Height="12" Glyph="{x:Bind FoldGlyph}" Foreground="{ThemeResource PaneText3Brush}" VerticalAlignment="Center" Margin="0,4,0,0"
                                         Visibility="{x:Bind FoldVisibility}" Opacity="{x:Bind FoldOpacity, Mode=OneWay}"/>
                         </StackPanel>

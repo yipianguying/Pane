@@ -153,11 +153,16 @@ internal sealed partial class LauncherSearch:IAppLauncher,ILauncherItemActions,I
     SourceContext LibraryContext() => new("",AppIndex.Current,store.Current.Launcher,new Dictionary<string,AppUse>());
     public Task<LauncherResult> SearchAsync(string query,CancellationToken cancellationToken)=>SearchCoreAsync(query,null,cancellationToken);
     public Task<LauncherResult> SearchAsync(string query,Action<LauncherResult> partial,CancellationToken cancellationToken)=>SearchCoreAsync(query,partial,cancellationToken);
-    async Task<LauncherResult> SearchCoreAsync(string query,Action<LauncherResult>? partial,CancellationToken cancellationToken)
+    Task<LauncherResult> SearchCoreAsync(string query,Action<LauncherResult>? partial,CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        if (cancellationToken.IsCancellationRequested) return Task.FromCanceled<LauncherResult>(cancellationToken);
         var batch = new SelectionBatch(LearningQuery(query,store.Current.Launcher));
         currentBatch = batch;
+        // 按调用顺序登记搜索词。复制使用记录、取索引锁和分发各来源都不占用输入线程。
+        return Task.Run(() => SearchBatchAsync(query, partial, batch, cancellationToken), cancellationToken);
+    }
+    async Task<LauncherResult> SearchBatchAsync(string query,Action<LauncherResult>? partial,SelectionBatch batch,CancellationToken cancellationToken)
+    {
         if(query.StartsWith('>'))return terminal.Search(query);RefreshIndex();var context=Context(query);
         var selected=sources.Where(s=>s is not WebSource && (context.Query.Length == 0 || SectionVisible(s, context.Settings))).OrderBy(s=>s.Order).ToArray();
         var pending=selected.Select(s=>Task.Run(()=>SearchSource(s,s is DirectSource && query != context.Query ? context with { Query = query } : context,cancellationToken),cancellationToken)).ToArray();
@@ -191,12 +196,13 @@ internal sealed partial class LauncherSearch:IAppLauncher,ILauncherItemActions,I
         return section == null || settings.SectionMode(section) != LauncherSectionMode.Hidden;
     }
     // 每次按键的局部结果和完整结果各要用一次按 Id 查应用的字典；快照不变时复用同一份，不再每键重建几百项。
-    volatile LauncherSnapshot? lookupSnapshot;Dictionary<string,IndexedApp>? lookupApps;
+    sealed record AppTable(LauncherSnapshot Snapshot, Dictionary<string,IndexedApp> Apps);
+    volatile AppTable? lookup;
     Dictionary<string,IndexedApp> AppLookup(LauncherSnapshot snapshot){
-        var cached=lookupApps;
-        if(ReferenceEquals(lookupSnapshot,snapshot)&&cached is not null)return cached;
+        var cached=lookup;
+        if(cached!=null && ReferenceEquals(cached.Snapshot,snapshot))return cached.Apps;
         var table=snapshot.Apps.ToDictionary(a=>a.Id);
-        lookupApps=table;lookupSnapshot=snapshot;
+        lookup=new(snapshot,table);
         return table;
     }
     async Task<LauncherResult> Result(IReadOnlyList<LauncherItem>[] groups, SourceContext context, SelectionBatch batch, CancellationToken token)

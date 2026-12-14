@@ -205,6 +205,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         ExitAi();
         if (aliasItem is not null) { aliasItem = null; SetAttachment(attachment, animate: false); }   // 上次没保存的别名编辑作废
         menuItem = null;   // 每次呼出都从结果列表开始
+        drawn = null;
+        lastEdit = 0;
         foldOverride.Clear();   // 板块折叠只在这次打开期间有效（PANE-23）
         // 附件：交过来的优先；否则复制后几秒内呼出（设置里定，0 = 关），带入刚复制的内容（不清空系统剪贴板）
         var attach = pendingAttachment;
@@ -489,6 +491,10 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
 
     // ---------------- 搜索与渲染 ----------------
 
+    long lastEdit;
+    (bool Tab, bool Ctrl, bool Shift)? submitAfterEdit;
+    bool waitingForEdit;
+
     void OnTextChanged(object sender, TextChangedEventArgs e)
     {
         HideClearButton();
@@ -496,34 +502,41 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         if (aiMode) ExitAi(); // 卡片打开时继续打字 = 回到列表重新搜
         menuItem = null;      // 操作列表里打字 = 回到列表接着搜
         navigating = false;   // 打字 = 左右键回到移动光标（issue 50）
-        // 设计改（2026-10-30）：不再防抖，每次按键直接搜（026 补测：防抖 60 ms 加等慢来源，结果比 uTools 晚 110～170 ms）
-        _ = Refresh(Input.Text);
+        // 首键和普通速度输入立即搜。连续退格或快速打字只处理停下来的那一版。
+        long now = Environment.TickCount64;
+        bool rapid = lastEdit != 0 && now - lastEdit < 80;
+        lastEdit = now;
+        _ = Refresh(Input.Text, edit: true, rapid: rapid);
     }
 
-    async Task Refresh(string query)
+    async Task Refresh(string query, bool edit = false, bool rapid = false)
     {
-        pending?.Cancel();
+        if (pending is { } previous) _ = previous.CancelAsync();
+        submitAfterEdit = null;
+        waitingForEdit = edit;
         var cts = pending = new CancellationTokenSource();
         if (attachment is { } a) { RenderLater(new LauncherResult(AttachmentItems(a, query), false), query, attachmentMode: true, token: cts); return; }
-        bool partialShown = false;
+        bool complete = false;
         // 本地来源先到：先画；文件搜索回来再用完整结果补上（保留用户已经挪过的选中）
         void Partial(LauncherResult r) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (cts.IsCancellationRequested || partialShown) return;
-            partialShown = true;
-            Render(r, query, attachmentMode: false);
+            if (cts.IsCancellationRequested || complete || submitAfterEdit != null) return;
+            RenderLater(r, query, attachmentMode: false, token: cts, partial: true);
         });
         LauncherResult result;
-        try { result = await search.SearchAsync(query.Trim().Length == 0 ? string.Empty : query, Partial, cts.Token); }
+        try
+        {
+            if (rapid) await Task.Delay(36, cts.Token);
+            result = await search.SearchAsync(string.IsNullOrWhiteSpace(query) ? string.Empty : query, Partial, cts.Token);
+        }
         catch (OperationCanceledException) { return; }
         if (cts.IsCancellationRequested) return;
-        partialShown = true;   // 部分结果还在队列里没画的，就不画了
+        complete = true;
         RenderLater(result, query, attachmentMode: false, keepSelection: shownQuery == query.Trim(), token: cts);
         _ = Suggest(query.Trim(), cts);
     }
 
     // 渲染排到低优先级：输入框先把这次按键的字符画出来（重建结果列表、同步布局不挡打字的第一帧），结果最多晚一帧。
-    // 搜索照旧立即开始，不加防抖（026 的结论不变：防抖会让结果比同类晚一截），只是让开画字符那一帧。
     // 排队合并（2026-12-10）：快速打字时，局部结果、完整结果、上一键还没画的渲染会叠在低优先级队列里，
     // 全部执行就是每键两三次「重建全部容器 + 同步布局」，低配机上输入就是被这个拖卡的。
     // 这里只保留最新的一份结果：队列里已有待画渲染时直接覆盖载荷，画的一次只画最新的；被取消的结果照旧不画。
@@ -542,24 +555,33 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     }
     LauncherResult? queuedResult;
     string queuedQuery = "";
-    bool queuedAttachmentMode, queuedKeepSelection, renderQueued;
+    bool queuedAttachmentMode, queuedKeepSelection, queuedPartial, renderQueued;
     CancellationTokenSource? queuedToken;
-    void RenderLater(LauncherResult result, string query, bool attachmentMode, bool keepSelection = false, CancellationTokenSource? token = null)
+    void RenderLater(LauncherResult result, string query, bool attachmentMode, bool keepSelection = false, CancellationTokenSource? token = null, bool partial = false)
     {
         queuedResult = result; queuedQuery = query; queuedAttachmentMode = attachmentMode; queuedKeepSelection = keepSelection; queuedToken = token;
+        queuedPartial = partial;
         if (renderQueued) return;
         renderQueued = true;
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             renderQueued = false;
-            if (queuedToken?.IsCancellationRequested == true) { queuedResult = null; queuedToken = null; return; }
+            if (queuedToken?.IsCancellationRequested == true || (queuedPartial && submitAfterEdit != null)) { queuedResult = null; queuedToken = null; return; }
             var render = queuedResult!;
             var renderQuery = queuedQuery;
             bool renderAttachmentMode = queuedAttachmentMode, renderKeepSelection = queuedKeepSelection;
             queuedResult = null; queuedToken = null;
             // 界面上已经是这份结果（同一次输入、同样的条目）：只更新记录，不重建列表。
-            if (!renderAttachmentMode && menuItem is null && drawn is { } shown && drawnQuery == renderQuery.Trim() && SameResult(shown, render)) { lastResult = render; return; }
-            Render(render, renderQuery, renderAttachmentMode, renderKeepSelection);
+            if (!renderAttachmentMode && menuItem is null && drawn is { } shown && drawnQuery == renderQuery && SameResult(shown, render))
+                lastResult = render;
+            else
+                Render(render, renderQuery, renderAttachmentMode, renderKeepSelection);
+            waitingForEdit = false;
+            if (submitAfterEdit is { } submit && Input.Text == renderQuery && menuItem is null && aliasItem is null && !aiMode)
+            {
+                submitAfterEdit = null;
+                _ = Execute(selected, submit.Tab, submit.Ctrl, submit.Shift);
+            }
         });
     }
 
@@ -745,11 +767,27 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     void Render(LauncherResult result, string query, bool attachmentMode, bool keepSelection = false)
     {
         if (menuItem is not null) { lastResult = result; return; }   // 列着操作时晚到的结果先记下，Esc 回去再画
-        drawn = attachmentMode ? null : result; drawnQuery = query.Trim();
+        bool reuse = drawn is not null;
+        drawn = attachmentMode ? null : result; drawnQuery = query;
         // 停用的能力不出现在结果里（055）：「批量重命名」「剪贴板」这两条命令
         if (!ModuleGate.On(Contracts.ModuleIds.Rename) || !ModuleGate.On(Contracts.ModuleIds.Clipboard))
             result = result with { Items = result.Items.Where(i => !(i.Kind == LauncherItemKind.Command && (i.Id == "rename" && !ModuleGate.On(Contracts.ModuleIds.Rename) || i.Id == "command:clipboard" && !ModuleGate.On(Contracts.ModuleIds.Clipboard)))).ToList() };
         var q = query.Trim();
+        // 只剩动作行时，格子、图标和高度都没有变。保持原来的容器，只换标题和底栏文字。
+        if (reuse && !attachmentMode && !result.IsHome && result.Items.Count == 0 && q.Length > 0 &&
+            !q.StartsWith('>') && KeywordEngine(query) is null && DirectQuery(q) is null &&
+            sections is [{ GroupId: Settings.LauncherSectionKeys.Actions, Folded: false } action] &&
+            rows.Count > 0 && rows.All(r => r.Cell == LauncherCell.Action) && noPrimaryResults &&
+            Mode(Settings.LauncherSectionKeys.Actions) == Settings.LauncherSectionMode.Shown &&
+            rows.Select(r => r.Item).SequenceEqual(ActionItems()))
+        {
+            shownQuery = q;
+            lastResult = result;
+            action.SetLabel(ActionLabel(q));
+            if (!keepSelection && selected != 0) Select(0, scroll: false);
+            else if (selected >= 0) UpdateFoot(reuseKeys: true);
+            return;
+        }
         var keep = keepSelection && selected >= 0 && selected < rows.Count && selected != DefaultSelection() ? rows[selected].Item.Id : null;
         shownQuery = q;
         noPrimaryResults = false;   // 只在下面普通搜索那一支、画完主结果后才算（PANE-45）
@@ -922,7 +960,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
                 (Mode(Pane.Settings.LauncherSectionKeys.Settings), settings.Count)]);
             var actions = ActionItems();
             if (actions.Count > 0 && Mode(Pane.Settings.LauncherSectionKeys.Actions) != Pane.Settings.LauncherSectionMode.Hidden
-                && Board(Pane.Settings.LauncherSectionKeys.Actions, string.Format(Strings.Launcher_AttachmentTarget, (object?)((q.Length > 24 ? q[..24] + "…" : q))), LauncherSectionKind.Tiles, actions.Count, Strings.Settings_Launcher_ActionRow) is { } actionSection)
+                && Board(Pane.Settings.LauncherSectionKeys.Actions, ActionLabel(q), LauncherSectionKind.Tiles, actions.Count, Strings.Settings_Launcher_ActionRow) is { } actionSection)
             {
                 for (int i = 0; i < actions.Count; i++) Add(actionSection, actions[i], LauncherCell.Action, i < 9 ? (i + 1).ToString() : null);
                 foreach (var r in actionSection.Rows) _ = FillEngineIcon(r);
@@ -1029,7 +1067,9 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
 
     // ---------------- 底部提示栏 ----------------
 
-    void UpdateFoot()
+    static string ActionLabel(string q) => string.Format(Strings.Launcher_AttachmentTarget, (object?)(q.Length > 24 ? q[..24] + "…" : q));
+
+    void UpdateFoot(bool reuseKeys = false)
     {
         if (selected < 0 || selected >= rows.Count) { FootWhat.Text = ""; FootKeys.Children.Clear(); return; }
         var row = rows[selected];
@@ -1074,7 +1114,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
             && !(row.Cell == LauncherCell.Action && ActionId(item) == "files"))
             keys = [.. keys, (["Tab"], Strings.Launcher_SearchFiles)];
         FootWhat.Text = what;
-        KeyHints.Fill(FootKeys, keys, HintLabelProto, KbdProto);
+        if (!reuseKeys) KeyHints.Fill(FootKeys, keys, HintLabelProto, KbdProto);
     }
 
     // Tab 兜底进文件窗口：终端模式、带附件时不兜底（issue 35）
@@ -1312,6 +1352,14 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
                 case VirtualKey.Enter: _ = Execute(selected, false, false); break;
                 default: return;
             }
+            e.Handled = true;
+            return;
+        }
+
+        // 刚输入或删除后立刻提交，等新结果到达再执行，不能误开上一版选中的应用。
+        if (waitingForEdit && e.Key is VirtualKey.Enter or VirtualKey.Tab)
+        {
+            submitAfterEdit = (e.Key == VirtualKey.Tab, e.Key == VirtualKey.Enter && ctrl, e.Key == VirtualKey.Enter && Down(VirtualKey.Shift));
             e.Handled = true;
             return;
         }
@@ -1750,6 +1798,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
 
         Disarm();
         menuItem = row.Item;
+        drawn = null;
         bool hotkey = pinnable && (command || row.Item.Id.StartsWith("app:", StringComparison.Ordinal)) && SetAppHotkey is not null;   // 应用快捷键（122）；命令同样（196）
         bool tray = command && TrayFeature(row.Item.Id) is not null;
         // 复制文件（PANE-31）：文件、文件夹由界面自己加，排在「复制路径」前面（服务没给「复制路径」时排在最后）
@@ -2020,10 +2069,16 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
 
     // TextBox 自带的「清空」叉号和原型不符，收掉。它在获得焦点、有字时才延迟创建，样式里还有 MinWidth，
     // 所以排到这一轮布局之后再找，并把 MinWidth、透明度、点击一起去掉（只设 Width = 0 压不住）
-    void HideClearButton() => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+    Button? clearButton;
+    void HideClearButton()
     {
-        if (FindDescendant<Button>(Input, "DeleteButton") is { } b && b.Width != 0) { b.MinWidth = 0; b.Width = 0; b.Opacity = 0; b.IsHitTestVisible = false; b.IsTabStop = false; }
-    });
+        if (clearButton is { Width: 0 } button && VisualTreeHelper.GetParent(button) is not null) return;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            clearButton = FindDescendant<Button>(Input, "DeleteButton");
+            if (clearButton is { } b && b.Width != 0) { b.MinWidth = 0; b.Width = 0; b.Opacity = 0; b.IsHitTestVisible = false; b.IsTabStop = false; }
+        });
+    }
 
     static T? FindDescendant<T>(DependencyObject root, string? name = null) where T : FrameworkElement
     {

@@ -18,6 +18,7 @@ static partial class Program
     }
     static async Task Run(string[] args)
     {
+        if(args.Contains("--edit-burst")){await EditBurstTests();return;}
         if(args.Contains("--196")){await AppLibrary196Tests();return;}
         if(args.Contains("--180")){await SwitchWindow180Tests();return;}
         if(args.Contains("--148")){await SuperPanel148Tests();return;}
@@ -119,6 +120,7 @@ static partial class Program
         var timings=new List<double>();for(int i=0;i<100;i++){var timer=Stopwatch.StartNew();await perf.SearchAsync(queries[i%queries.Length],default);timings.Add(timer.Elapsed.TotalMilliseconds);}
         timings.Sort();Console.WriteLine($"search apps=1000 samples=100 medianMs={timings[50]:F4} maxMs={timings[^1]:F4}");Check(timings[^1]<=15,"1000 app latency");
         Console.WriteLine($"PASS original launcher assertions={checks}");
+        await EditBurstTests();
         await SourceTests();await IndexTests();await IconTests();await ActionTests();await Deduplication053Tests();await Deduplication063Tests();await Portable057Tests();await Remember076Tests();
         await Aliases078Tests();
         await Recent090Tests();
@@ -129,6 +131,33 @@ static partial class Program
         await AppLibrary196Tests();
         Console.WriteLine($"PASS launcher assertions={checks};realExecutions=0;clipboardWrites=0;browserLaunches=0");
     }
+    static async Task EditBurstTests()
+    {
+        var store = new SettingsStore(TestResults.NewDirectory("edit-"), Defaults());
+        using var service = new LauncherSearch(store, new FixtureIndex(new FakeCatalog(1000)),
+            new FakeFiles { Delay = 100 }, new FakeExecutor());
+        await service.Indexing;
+        string[] edits = ["f", "fa", "fad", "fadf", "fad", "fa", "f", ""];
+        var elapsed = new List<double>();
+        for (int round = 0; round < 20; round++)
+        {
+            var pending = new List<Task<LauncherResult>>();
+            using var cancel = new CancellationTokenSource();
+            foreach (string text in edits)
+            {
+                var watch = Stopwatch.StartNew();
+                pending.Add(service.SearchAsync(text, cancel.Token));
+                elapsed.Add(watch.Elapsed.TotalMilliseconds);
+            }
+            await cancel.CancelAsync();
+            try { await Task.WhenAll(pending); } catch (OperationCanceledException) { }
+            Check(pending.All(t => t.IsCanceled || t.IsCompletedSuccessfully), "连续输入和删除的过期查询可取消");
+            Check((await service.SearchAsync("", default)).IsHome, "删除到空恢复首页");
+        }
+        elapsed.Sort();
+        Console.WriteLine($"PASS edit burst apps=1000 calls={elapsed.Count} dispatchP95Ms={elapsed[elapsed.Count*95/100]:F3} dispatchMaxMs={elapsed[^1]:F3}");
+    }
+
     static async Task Probe()
     {
         var timer=Stopwatch.StartNew();var table=new PinyinTable();var index=new WindowsAppCatalog(Path.Combine(AppContext.BaseDirectory,"results","probe")).Build(table,default);var m=index.Metrics;
