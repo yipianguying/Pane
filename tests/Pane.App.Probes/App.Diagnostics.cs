@@ -145,6 +145,7 @@ public sealed partial class App
         Ack("exit-armed");
     }
     bool DiagnosticCommand(){
+        if(demo && Take("launcher-edits",out _)){_ = ProbeLauncherEdits();return true;}
         if(demo && Take("arm-panel-exit",out var replay)){PreparePanelExitProbe(replay=="close");return true;}
         if(Take("peek-probe",out _)){_ = TaskbarPeekProbe();return true;}
         if(Take("app-library-blur-probe",out var receiver)){_ = AppLibraryBlurProbe(receiver);return true;}

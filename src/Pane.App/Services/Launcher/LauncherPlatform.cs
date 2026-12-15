@@ -136,6 +136,7 @@ internal sealed class WindowsAppCatalog(string directory,IReadOnlyList<IIconProc
 internal interface ILauncherExecutor
 {
     Task OpenAsync(string target,bool packaged,CancellationToken token);
+    Task OpenAppAsync(IndexedApp app,CancellationToken token)=>OpenAsync(app.Launch,app.Packaged,token);
     Task OpenComponentAsync(string target,CancellationToken token)=>OpenAsync(target,false,token);
     Task RevealAsync(string path,CancellationToken token);
     Task CopyAsync(string value,CancellationToken token);
@@ -172,6 +173,42 @@ internal sealed class WindowsLauncherExecutor(Action<string> showPanel,Func<stri
     }
     static Task Run(Func<int> action,CancellationToken token,string? target=null)=>Task.Run(()=>{token.ThrowIfCancellationRequested();CheckResult(action(),target);},token);
     public Task OpenAsync(string target,bool packaged,CancellationToken token)=>Run(()=>LauncherNative.PaneLauncherOpen(target,packaged?1:0),token,target);
+
+    // Scoop 的 Cursor 快捷方式也会卡在 ShellExecuteExW。索引已经保存了解析后的
+    // exe 和参数，直接用 CreateProcess 启动一次，不依赖 Shell 工作槽或等待 GUI 就绪。
+    internal static ProcessStartInfo? ScoopCursorStart(IndexedApp app)
+    {
+        if (app.Packaged || app.Target is not { Length: > 0 } target ||
+            !Path.IsPathFullyQualified(target) || target.StartsWith(@"\\", StringComparison.Ordinal) ||
+            !Path.GetFileName(target).Equals("Cursor.exe", StringComparison.OrdinalIgnoreCase)) return null;
+
+        // 只识别 Scoop 的 apps\<包名>\current 或版本目录，不限定盘符和版本号。
+        var directory = Path.GetDirectoryName(target)!;
+        var package = Path.GetDirectoryName(directory);
+        if (package == null || !Path.GetFileName(package).StartsWith("cursor", StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(Path.GetFileName(Path.GetDirectoryName(package)), "apps", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        var start = new ProcessStartInfo(target) { UseShellExecute = false, WorkingDirectory = directory };
+        // 参数已按 Windows 命令行规则拆分。不能拼成字符串或从其他同名应用推断配置目录。
+        foreach (var argument in app.Arguments) start.ArgumentList.Add(argument);
+        return start;
+    }
+
+    public Task OpenAppAsync(IndexedApp app, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (ScoopCursorStart(app) is not { } start) return OpenAsync(app.Launch, app.Packaged, token);
+        return Run(() =>
+        {
+            try
+            {
+                using var child = Process.Start(start);
+                return child == null ? 0 : 1;
+            }
+            catch (System.ComponentModel.Win32Exception error) { return -error.NativeErrorCode; }
+        }, token, start.FileName);
+    }
     // 内置系统组件可能等待用户回应 UAC；保留普通文件打开的超时，组件不按该超时判失败。
     public Task OpenComponentAsync(string target,CancellationToken token)=>Run(()=>LauncherNative.PaneLauncherOpen(target,2),token,target);
     public Task RevealAsync(string path,CancellationToken token)=>Run(()=>LauncherNative.PaneLauncherReveal(path),token,path);

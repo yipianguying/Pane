@@ -91,7 +91,8 @@ internal sealed class ApplicationSource(ILauncherExecutor executor,Action<string
     }
     public override async Task ExecuteAsync(LauncherItem item,SourceContext c,CancellationToken token){
         var app=c.Snapshot.Apps.FirstOrDefault(a=>a.Id==item.Id)??throw new InvalidOperationException(Strings.Launcher_AppMissing);
-        await executor.OpenAsync(app.Launch,app.Packaged,token).ConfigureAwait(false);used(app.Id);
+        await executor.OpenAppAsync(app,token).ConfigureAwait(false);
+        used(app.Id);
     }
 }
 internal abstract class EntrySource(string group,int order,string prefix):LauncherSource(group,order,prefix)

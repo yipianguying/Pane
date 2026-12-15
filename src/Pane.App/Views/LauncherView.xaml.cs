@@ -260,6 +260,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     {
         Icons.Ready -= OnIconReady;
         if (hookedIcons is not null) { hookedIcons.Ready -= OnEngineIconReady; hookedIcons = null; }
+        editTimer?.Dispose();
+        delayedEdit = null;
         pending?.Cancel();
         if (armTimer is not null) { armTimer.Stop(); armTimer.Tick -= OnArmExpired; }
         Card.Release();
@@ -272,6 +274,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     public void OnHidden()
     {
         hiddenAt = DateTimeOffset.Now;
+        editTimer?.Stop();
+        delayedEdit = null;
         pending?.Cancel();
         ShowNumbers(false);
         ExitAi();
@@ -492,6 +496,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     // ---------------- 搜索与渲染 ----------------
 
     long lastEdit;
+    DispatcherQueueTimerHolder? editTimer;
+    string? delayedEdit;
     (bool Tab, bool Ctrl, bool Shift)? submitAfterEdit;
     bool waitingForEdit;
 
@@ -506,11 +512,31 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         long now = Environment.TickCount64;
         bool rapid = lastEdit != 0 && now - lastEdit < 80;
         lastEdit = now;
-        _ = Refresh(Input.Text, edit: true, rapid: rapid);
+        if (rapid && attachment is null && Input.Text.Length > 0)
+        {
+            // 连续输入复用一个定时器，避免每次退格都创建再取消 Task.Delay 和一组搜索任务。
+            if (pending is { } previous) _ = previous.CancelAsync();
+            pending = null;
+            submitAfterEdit = null;
+            waitingForEdit = true;
+            delayedEdit = Input.Text;
+            editTimer ??= new DispatcherQueueTimerHolder(DispatcherQueue, TimeSpan.FromMilliseconds(55), FlushEdit);
+            editTimer.Restart();
+            return;
+        }
+        _ = Refresh(Input.Text, edit: true);
     }
 
-    async Task Refresh(string query, bool edit = false, bool rapid = false)
+    void FlushEdit()
     {
+        if (delayedEdit is { } text && text == Input.Text && aliasItem is null)
+            _ = Refresh(text, edit: true);
+    }
+
+    async Task Refresh(string query, bool edit = false)
+    {
+        editTimer?.Stop();
+        delayedEdit = null;
         if (pending is { } previous) _ = previous.CancelAsync();
         submitAfterEdit = null;
         waitingForEdit = edit;
@@ -526,7 +552,6 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         LauncherResult result;
         try
         {
-            if (rapid) await Task.Delay(36, cts.Token);
             result = await search.SearchAsync(string.IsNullOrWhiteSpace(query) ? string.Empty : query, Partial, cts.Token);
         }
         catch (OperationCanceledException) { return; }
@@ -774,7 +799,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
             result = result with { Items = result.Items.Where(i => !(i.Kind == LauncherItemKind.Command && (i.Id == "rename" && !ModuleGate.On(Contracts.ModuleIds.Rename) || i.Id == "command:clipboard" && !ModuleGate.On(Contracts.ModuleIds.Clipboard)))).ToList() };
         var q = query.Trim();
         // 只剩动作行时，格子、图标和高度都没有变。保持原来的容器，只换标题和底栏文字。
-        if (reuse && !attachmentMode && !result.IsHome && result.Items.Count == 0 && q.Length > 0 &&
+        if (reuse && !attachmentMode && !result.IsHome && q.Length > 0 &&
+            result.Items.All(i => i.Group is LauncherGroups.Ai or LauncherGroups.Web) &&
             !q.StartsWith('>') && KeywordEngine(query) is null && DirectQuery(q) is null &&
             sections is [{ GroupId: Settings.LauncherSectionKeys.Actions, Folded: false } action] &&
             rows.Count > 0 && rows.All(r => r.Cell == LauncherCell.Action) && noPrimaryResults &&
@@ -1359,6 +1385,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         // 刚输入或删除后立刻提交，等新结果到达再执行，不能误开上一版选中的应用。
         if (waitingForEdit && e.Key is VirtualKey.Enter or VirtualKey.Tab)
         {
+            FlushEdit();
             submitAfterEdit = (e.Key == VirtualKey.Tab, e.Key == VirtualKey.Enter && ctrl, e.Key == VirtualKey.Enter && Down(VirtualKey.Shift));
             e.Handled = true;
             return;

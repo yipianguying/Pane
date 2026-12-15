@@ -18,6 +18,7 @@ static partial class Program
     }
     static async Task Run(string[] args)
     {
+        if(args.Contains("--scoop-cursor")){await ScoopCursorTests();return;}
         if(args.Contains("--edit-burst")){await EditBurstTests();return;}
         if(args.Contains("--196")){await AppLibrary196Tests();return;}
         if(args.Contains("--180")){await SwitchWindow180Tests();return;}
@@ -65,6 +66,7 @@ static partial class Program
         foreach(var name in new[]{"卸載程式", "產品幫助", "產品說明"}) Check(WindowsAppCatalog.IsAuxiliaryName(name), "繁体辅助程序过滤:"+name);
         Check(!WindowsAppCatalog.IsAuxiliaryName("正常應用程式"), "繁体普通程序保留");
         ApplicationNameTests();
+        await ScoopCursorTests();
         CalculatorBehaviorTests();
         string directory=TestResults.NewDirectory();Directory.CreateDirectory(directory);
         var defaults=Defaults();var store=new SettingsStore(directory,defaults);int corrupt=0;store.CorruptFile+=(_,_)=>corrupt++;
