@@ -174,8 +174,40 @@ internal sealed class WindowsLauncherExecutor(Action<string> showPanel,Func<stri
     static Task Run(Func<int> action,CancellationToken token,string? target=null)=>Task.Run(()=>{token.ThrowIfCancellationRequested();CheckResult(action(),target);},token);
     public Task OpenAsync(string target,bool packaged,CancellationToken token)=>Run(()=>LauncherNative.PaneLauncherOpen(target,packaged?1:0),token,target);
 
-    // Scoop 的 Cursor 快捷方式也会卡在 ShellExecuteExW。索引已经保存了解析后的
-    // exe 和参数，直接用 CreateProcess 启动一次，不依赖 Shell 工作槽或等待 GUI 就绪。
+    [DllImport("Pane.Native.dll", CharSet=CharSet.Unicode, CallingConvention=CallingConvention.Cdecl)]
+    static extern int PaneLauncherPlainShortcut(string path, string expected, StringBuilder directory, StringBuilder arguments);
+
+    internal static bool ScoopExecutable(string target)
+    {
+        if (!Path.IsPathFullyQualified(target) || target.StartsWith(@"\\", StringComparison.Ordinal) ||
+            !Path.GetExtension(target).Equals(".exe", StringComparison.OrdinalIgnoreCase)) return false;
+
+        // 支持自定义根目录、版本目录以及包内的 bin 等子目录。
+        for (var dir = Directory.GetParent(target); dir != null; dir = dir.Parent)
+        {
+            if (dir.Parent?.Parent?.Name.Equals("apps", StringComparison.OrdinalIgnoreCase) != true) continue;
+            if (File.Exists(Path.Combine(dir.FullName, "scoop-install.json")) ||
+                (File.Exists(Path.Combine(dir.FullName, "install.json")) && File.Exists(Path.Combine(dir.FullName, "manifest.json"))))
+                return true;
+        }
+        return false;
+    }
+
+    internal static ProcessStartInfo? ScoopAppStart(IndexedApp app)
+    {
+        if (app.Packaged || app.Target is not { Length: > 0 } target) return null;
+        if (!app.Launch.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) || !ScoopExecutable(target))
+            return ScoopCursorStart(app);
+
+        var directory = new StringBuilder(32768);
+        var arguments = new StringBuilder(32768);
+        if (PaneLauncherPlainShortcut(app.Launch, target, directory, arguments) != 1) return null;
+        var cwd = Environment.ExpandEnvironmentVariables(directory.ToString());
+        if (!Path.IsPathFullyQualified(cwd)) return null;
+        return new ProcessStartInfo(target) { UseShellExecute = false, WorkingDirectory = cwd, Arguments = arguments.ToString() };
+    }
+
+    // 保留没有快捷方式或安装标记的旧版 Cursor 入口。
     internal static ProcessStartInfo? ScoopCursorStart(IndexedApp app)
     {
         if (app.Packaged || app.Target is not { Length: > 0 } target ||
@@ -198,16 +230,23 @@ internal sealed class WindowsLauncherExecutor(Action<string> showPanel,Func<stri
     public Task OpenAppAsync(IndexedApp app, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (ScoopCursorStart(app) is not { } start) return OpenAsync(app.Launch, app.Packaged, token);
-        return Run(() =>
+        return Task.Run(async () =>
         {
+            var start = ScoopAppStart(app);
+            token.ThrowIfCancellationRequested();
+            if (start == null) { await OpenAsync(app.Launch, app.Packaged, token); return; }
             try
             {
                 using var child = Process.Start(start);
-                return child == null ? 0 : 1;
+                CheckResult(child == null ? 0 : 1, start.FileName);
             }
-            catch (System.ComponentModel.Win32Exception error) { return -error.NativeErrorCode; }
-        }, token, start.FileName);
+            catch (System.ComponentModel.Win32Exception error) when (error.NativeErrorCode == 740)
+            {
+                // CreateProcess 确认未创建进程且需要提升权限，交给 Shell 显示 UAC。
+                await OpenAsync(app.Launch, app.Packaged, token);
+            }
+            catch (System.ComponentModel.Win32Exception error) { CheckResult(-error.NativeErrorCode, start.FileName); }
+        }, token);
     }
     // 内置系统组件可能等待用户回应 UAC；保留普通文件打开的超时，组件不按该超时判失败。
     public Task OpenComponentAsync(string target,CancellationToken token)=>Run(()=>LauncherNative.PaneLauncherOpen(target,2),token,target);

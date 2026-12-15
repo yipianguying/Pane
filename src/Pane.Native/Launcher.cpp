@@ -79,6 +79,24 @@ API int PaneRecentLink(const wchar_t* path,wchar_t* target,int capacity,int* dir
  if(SUCCEEDED(hr))CoUninitialize();
  return found;
 }
+// 只读本地快捷方式，不调用 Resolve。目标发生变化或需要 Shell 语义时交回系统。
+API int PaneLauncherPlainShortcut(const wchar_t* path,const wchar_t* expected,wchar_t* directory,wchar_t* arguments){
+ Apartment apartment;
+ ComPtr<IShellLinkW> link;
+ ComPtr<IPersistFile> file;
+ ComPtr<IShellLinkDataList> data;
+ DWORD flags=0;
+ int show=0;
+ wchar_t target[32768]{};
+ if(FAILED(CoCreateInstance(CLSID_ShellLink,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&link)))||
+    FAILED(link.As(&file))||FAILED(file->Load(path,STGM_READ))||
+    FAILED(link.As(&data))||FAILED(data->GetFlags(&flags))||(flags&(SLDF_RUNAS_USER|SLDF_HAS_DARWINID))||
+    FAILED(link->GetShowCmd(&show))||show!=SW_SHOWNORMAL||
+    link->GetPath(target,32768,nullptr,SLGP_RAWPATH)!=S_OK||_wcsicmp(target,expected)!=0||
+    FAILED(link->GetWorkingDirectory(directory,32768))||!directory[0]||
+    FAILED(link->GetArguments(arguments,32768)))return 0;
+ return 1;
+}
 // 保留枚举的旧目标用于稳定 Id；规范化目标、参数和图标位置单独返回。
 API int PaneLauncherResolveEntry(const wchar_t* parsing,wchar_t* target,wchar_t* args,wchar_t* icon,int* iconIndex,wchar_t* startLink){
  ComPtr<IShellItem2> item;if(FAILED(SHCreateItemFromParsingName(parsing,nullptr,IID_PPV_ARGS(&item))))return 0;
