@@ -41,6 +41,7 @@
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/GlassRecordingProbe.cs" Link="Diagnostics/GlassRecordingProbe.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/PanelKeysProbe.cs" Link="Diagnostics/PanelKeysProbe.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/LauncherEditProbe.cs" Link="Diagnostics/LauncherEditProbe.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../tests/Pane.App.Probes/DialogSearchProbe.cs" Link="Diagnostics/DialogSearchProbe.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/RecentDrag178Probe.cs" Link="Diagnostics/RecentDrag178Probe.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/AppLibraryBlurProbe.cs" Link="Diagnostics/AppLibraryBlurProbe.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/AppLibraryDropProbe.cs" Link="Diagnostics/AppLibraryDropProbe.cs" /></ItemGroup>

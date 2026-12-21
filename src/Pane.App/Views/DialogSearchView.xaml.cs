@@ -1,7 +1,7 @@
 using Pane.Localization;
 // 对话框搜索框（设计负责人，2026-11-23，issue 81）。docs/design.md「对话框搜索」，原型 prototype/dialog-search.html。
 // 视图只管内容和按键；贴在哪、多宽、往哪边展开由宿主（App.DialogBar）按对话框位置算好，通过 Up / RequestedHeight 配合。
-// - 空输入：已打开的资源管理器窗口、最近使用（IFolderJump.Entries）；打字：文件夹、文件（IDialogSearch.SearchAsync）。
+// - 空输入只聚焦。历史按钮或方向键列出已打开和最近使用的文件夹，打字后搜索文件夹和文件。
 // - 文件夹：Enter 跳过去。「打开」里的文件：Enter 直接打开、Shift+Enter 仅填入文件名（设置 OpenOnEnter 为 false 时两者对调）。
 //   「另存为」里的文件：Enter 保存到此处（文件名不变），Ctrl+Enter 使用此文件名。
 // - 结果没列全时最后一行「在文件窗口中查看全部 N 个」（2026-11-25，任务 125）：Tab 在任何一行上都打开文件窗口「为对话框选」，选中这一行时 Enter 也打开。
@@ -37,6 +37,10 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
     public DialogSearchView()
     {
         InitializeComponent();
+        Input.GotFocus += (_, _) =>
+        {
+            if (!Expanded && !string.IsNullOrWhiteSpace(Input.Text)) ScheduleSearch();
+        };
         Controls.PaneCaret.Attach(Input);
         highlight = new SlidingHighlight(HighlightLayer);
         debounce = DispatcherQueue.CreateTimer();
@@ -101,8 +105,9 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
     // 往上展开：结果和按键提示放在搜索行上面（原型 .dsb.up 的 column-reverse）
     void Arrange()
     {
-        Root.RowDefinitions[0].Height = Up ? new GridLength(1, GridUnitType.Star) : new GridLength(CollapsedHeight);
-        Root.RowDefinitions[1].Height = Up ? GridLength.Auto : new GridLength(1, GridUnitType.Star);
+        // 只有结果区可以伸缩。向上展开时若按内容高度排列表，长列表会把输入框挤出窗口。
+        Root.RowDefinitions[0].Height = Up ? GridLength.Auto : new GridLength(CollapsedHeight);
+        Root.RowDefinitions[1].Height = new GridLength(1, GridUnitType.Star);
         Root.RowDefinitions[2].Height = Up ? new GridLength(CollapsedHeight) : GridLength.Auto;
         Grid.SetRow(Head, Up ? 2 : 0);
         Grid.SetRow(Body, 1);
@@ -118,7 +123,7 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
         get
         {
             if (!Expanded) return CollapsedHeight;
-            double list = Math.Min(ListMax, Math.Max(120, Room - CollapsedHeight - FootHeight));
+            double list = Math.Clamp(Room - CollapsedHeight - FootHeight - 1, 56, ListMax);
             Rows.Measure(new Size(Math.Max(1, ActualWidth - 12), double.PositiveInfinity));
             double content = Math.Max(56, Rows.DesiredSize.Height + 10);
             return CollapsedHeight + 1 + Math.Min(list, content) + FootHeight;
@@ -143,24 +148,18 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
     {
         Input.Focus(FocusState.Programmatic);
         Input.SelectionStart = Input.Text.Length;
-        Expand();
+        if (!Expanded && !string.IsNullOrWhiteSpace(Input.Text)) ScheduleSearch();
     }
 
     // ---------------- 展开 / 收起 ----------------
 
-    void OnInputFocus(object sender, RoutedEventArgs e) => Expand();
-
-    void Expand()
-    {
-        if (Expanded) return;
-        Expanded = true;
-        Body.Visibility = Foot.Visibility = Visibility.Visible;
-        _ = Refresh();
-    }
+    string? displayedQuery;
 
     public void Collapse()
     {
+        debounce.Stop();
         search?.Cancel();
+        displayedQuery = null;
         if (!Expanded) return;
         Expanded = false;
         Body.Visibility = Foot.Visibility = Visibility.Collapsed;
@@ -171,20 +170,30 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
         LayoutChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    void OnTextChanged(object sender, TextChangedEventArgs e)
+    void OnTextChanged(object sender, TextChangedEventArgs e) => ScheduleSearch();
+
+    void ScheduleSearch()
     {
-        if (!Expanded) Expand();
         debounce.Stop();
-        if (Input.Text.Trim().Length == 0) _ = Refresh(); else debounce.Start();
+        search?.Cancel();
+        if (string.IsNullOrWhiteSpace(Input.Text))
+        {
+            // 历史按钮清空输入后也会异步收到 TextChanged。
+            if (displayedQuery != "") Collapse();
+            return;
+        }
+        if (displayedQuery == "") Collapse();
+        debounce.Start();
     }
 
     // ---------------- 结果 ----------------
 
-    async Task Refresh()
+    async Task Refresh(bool history = false)
     {
+        var q = Input.Text.Trim();
+        if (q.Length == 0 && !history) return;
         search?.Cancel();
         var token = (search = new CancellationTokenSource()).Token;
-        var q = Input.Text.Trim();
         var list = new List<Item>();
         string? problem = null;
         int total = 0;
@@ -210,7 +219,10 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
             catch (FileSearchUnavailableException e) { problem = e.Message; }
             catch (Exception e) { problem = e.Message; }
         }
-        if (token.IsCancellationRequested || !Expanded) return;
+        if (token.IsCancellationRequested || q != Input.Text.Trim()) return;
+        displayedQuery = q;
+        Expanded = true;
+        Body.Visibility = Foot.Visibility = Visibility.Visible;
         // 没列全：最后一行「在文件窗口中查看全部 N 个」
         if (total > list.Count) list.Add(new Item("", string.Format(Strings.Launcher_AllFileResults, (object?)total), false, "more"));
         Draw(list, problem);
@@ -369,6 +381,7 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
 
     void Run(Item it, Action how)
     {
+        if (displayedQuery != Input.Text.Trim()) return;
         if (it.More) { OpenAll(); return; }
         var q = Input.Text.Trim();
         if (q.Length > 0) Chosen?.Invoke(this, (q, it.Path));
@@ -390,12 +403,14 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
         bool Down(VirtualKey k) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         switch (e.Key)
         {
+            case VirtualKey.Up or VirtualKey.Down when !Expanded && string.IsNullOrWhiteSpace(Input.Text):
+                ShowHistory(); break;
             case VirtualKey.Down: if (Expanded) Select(selected + 1); break;
             case VirtualKey.Up: if (Expanded) Select(selected - 1); break;
             case VirtualKey.Enter:
                 if (selected >= 0 && selected < items.Count) Run(items[selected].Item, Down(VirtualKey.Control) ? Action.Ctrl : Down(VirtualKey.Shift) ? Action.Shift : Action.Enter);
                 break;
-            case VirtualKey.Tab when HasMore: OpenAll(); break;
+            case VirtualKey.Tab when HasMore && displayedQuery == Input.Text.Trim(): OpenAll(); break;
             case VirtualKey.Escape:
                 if (Input.Text.Length > 0) Input.Text = "";
                 else { Collapse(); ReturnFocus?.Invoke(this, EventArgs.Empty); }
@@ -409,9 +424,17 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
     {
         // 同 Ctrl+G：跳到最近用的开着的文件夹（资源管理器或 Arke，199：服务已把更近用过的那组排在前面）；没有开着的就列出文件夹
         var first = Entries().FirstOrDefault(x => x.Source != FolderJumpSource.Recent);
-        if (first is null) { Input.Text = ""; FocusSearch(); return; }
+        if (first is null) { ShowHistory(); return; }
         Navigate?.Invoke(this, (first.Path, null, false));
     }
 
-    void OnRecentClick(object sender, RoutedEventArgs e) { Input.Text = ""; FocusSearch(); }
+    void OnRecentClick(object sender, RoutedEventArgs e) => ShowHistory();
+
+    void ShowHistory()
+    {
+        debounce.Stop();
+        Input.Text = "";
+        FocusSearch();
+        _ = Refresh(history: true);
+    }
 }

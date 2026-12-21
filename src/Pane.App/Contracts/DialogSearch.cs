@@ -2,7 +2,7 @@
 // 交互（docs/design.md「对话框搜索」，原型 prototype/dialog-search.html）：
 // - 038 能识别的标准「打开 / 另存为」对话框在前台时，Pane 在对话框外的下边缘贴一条搜索框（放不下贴到上边缘外），跟着对话框移动、缩放；
 // - 搜索框不激活出现；点击或在对话框前台时按启动器热键才聚焦；
-// - 空输入列「已打开的资源管理器窗口」「最近使用」（IFolderJump.Entries）；打字后先文件夹、后文件（Everything）；
+// - 历史按钮或空框方向键列「已打开的资源管理器窗口」「最近使用」；打字后先文件夹、后文件（Everything）；
 // - 选中后对话框跳过去；「打开」对话框里的文件默认直接打开（设置可改为仅填入文件名）；
 // - 设置：FolderJumpSettings.SearchBar（总开关）、OpenOnEnter、FilterByType，经 IFolderJump.Apply 传给服务。
 namespace Pane.Contracts;

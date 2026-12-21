@@ -55,7 +55,7 @@ public sealed partial class App
         var view = dialogBarView = new DialogSearchView();
         view.Entries = () => folderJump?.Entries() ?? (demo ? DemoFolders : []);
         view.Search = (q, dialog, t) => dialogBarService?.SearchAsync(q, dialog, 12, t) ?? Task.FromResult(new DialogSearchResult([], 0));
-        view.LayoutChanged += (_, _) => { if (dialogBarInfo is { } i) PlaceDialogBar(i); };
+        view.LayoutChanged += (_, _) => { if (dialogBarPanel is { Shown: true } && dialogBarInfo is { } i) PlaceDialogBar(i); };
         view.ReturnFocus += (_, _) => { if (dialogBarInfo is { } i) Native.SetForegroundWindow(i.Dialog); };
         view.Chosen += (_, x) => SearchMemory?.RecordFile(x.Query, x.Path);
         view.ViewAll += (_, x) => { if (dialogBarInfo is { } i) ShowFiles(x.Query, x.Focus, i); };
