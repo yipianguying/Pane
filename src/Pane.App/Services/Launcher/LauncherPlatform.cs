@@ -12,6 +12,7 @@ internal static class LauncherNative
     [UnmanagedFunctionPointer(CallingConvention.Cdecl,CharSet=CharSet.Unicode)] internal delegate void FileRow([MarshalAs(UnmanagedType.LPWStr)]string name,[MarshalAs(UnmanagedType.LPWStr)]string folder,int isFolder);
     [DllImport("Pane.Native.dll",CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherEnumerate(AppRow callback);
     [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherResolveEntry(string parsing,StringBuilder target,StringBuilder args,StringBuilder icon,out int index,StringBuilder startLink);
+    [DllImport("Pane.Native.dll",CallingConvention=CallingConvention.Cdecl)] internal static extern void PaneLauncherImeWatch(int enabled);
     [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherResolve(string parsing,StringBuilder target,StringBuilder args,StringBuilder icon,out int index);
     [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherResourceIcon(string path,int index,string output,out int width,out int height);
     [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)] internal static extern int PaneLauncherIcon(string parsing,string output);

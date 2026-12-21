@@ -19,6 +19,49 @@
 using Microsoft::WRL::ComPtr;
 #define API extern "C" __declspec(dllexport)
 namespace {
+// 搜狗 TSF 在 Pane 的 UI 线程创建非置顶候选窗，组词时文本框里只有占位空格。
+// 只监听本线程的显示/隐藏事件，不轮询，不激活候选窗，不改变其他进程的窗口。
+thread_local HWINEVENTHOOK imeEvents{};
+thread_local HWND raisedCandidate{};
+constexpr UINT candidateFlags=SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER;
+
+bool isSogouCandidate(HWND hwnd) {
+ wchar_t name[64]{};
+ return GetWindowThreadProcessId(hwnd,nullptr)==GetCurrentThreadId() &&
+        GetClassNameW(hwnd,name,64) && wcscmp(name,L"SoPY_Comp")==0;
+}
+void restoreCandidate() {
+ HWND hwnd=raisedCandidate;
+ raisedCandidate=nullptr;
+ if(hwnd && isSogouCandidate(hwnd))
+  SetWindowPos(hwnd,HWND_NOTOPMOST,0,0,0,0,candidateFlags);
+}
+void CALLBACK candidateEvent(HWINEVENTHOOK hook,DWORD event,HWND hwnd,LONG object,LONG child,DWORD,DWORD) {
+ if(hook!=imeEvents || !hwnd || object!=OBJID_WINDOW || child!=CHILDID_SELF)return;
+ if(event==EVENT_OBJECT_HIDE){
+  if(hwnd==raisedCandidate)restoreCandidate();
+  return;
+ }
+ if(!isSogouCandidate(hwnd) || !IsWindowVisible(hwnd))return;
+ HWND active=GetForegroundWindow();
+ if(GetWindowThreadProcessId(active,nullptr)!=GetCurrentThreadId() ||
+    !(GetWindowLongPtrW(active,GWL_EXSTYLE)&WS_EX_TOPMOST))return;
+ if(raisedCandidate && raisedCandidate!=hwnd)restoreCandidate();
+ if(!(GetWindowLongPtrW(hwnd,GWL_EXSTYLE)&WS_EX_TOPMOST) &&
+    SetWindowPos(hwnd,HWND_TOPMOST,0,0,0,0,candidateFlags))raisedCandidate=hwnd;
+}
+}
+API void PaneLauncherImeWatch(int enabled) {
+ if(enabled){
+  if(!imeEvents)imeEvents=SetWinEventHook(EVENT_OBJECT_SHOW,EVENT_OBJECT_HIDE,nullptr,
+      candidateEvent,GetCurrentProcessId(),GetCurrentThreadId(),WINEVENT_OUTOFCONTEXT);
+ }else{
+  if(imeEvents)UnhookWinEvent(imeEvents);
+  imeEvents=nullptr;
+  restoreCandidate();
+ }
+}
+namespace {
 struct Apartment { HRESULT hr=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED); ~Apartment(){if(SUCCEEDED(hr)){CoFreeUnusedLibrariesEx(0,0);CoUninitialize();}} };
 using AppCallback=void(__cdecl*)(const wchar_t*,const wchar_t*,const wchar_t*,const wchar_t*,const wchar_t*,int);
 std::wstring property(IShellItem2* item,REFPROPERTYKEY key){PWSTR p=nullptr;std::wstring value;if(SUCCEEDED(item->GetString(key,&p))&&p){value=p;CoTaskMemFree(p);}return value;}

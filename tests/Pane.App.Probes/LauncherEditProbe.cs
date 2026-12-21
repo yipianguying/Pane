@@ -46,6 +46,22 @@ namespace Pane.Views
             if (sections.Single() != original || original.Label != ActionLabel("fadfx"))
                 throw new InvalidOperationException("Action row was replaced or not updated");
 
+            BeginComposition();
+            Input.Text = " ";
+            await Task.Delay(120);
+            if (drawnQuery != "fadfx" || delayedEdit != null)
+                throw new InvalidOperationException("IME placeholder started a search");
+            Input.Text = "你好";
+            await Task.Delay(40);
+            EndComposition();
+            await WaitForQuery("你好");
+            BeginComposition();
+            Input.Text = "你好 ";
+            await Task.Delay(30);
+            EndComposition();
+            Input.Text = "你好世界";
+            await WaitForQuery("你好世界");
+
             var samples = new List<double>();
             for (int i = 0; i < 10; i++)
             {

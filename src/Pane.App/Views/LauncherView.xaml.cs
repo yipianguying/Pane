@@ -149,6 +149,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         highlight = new SlidingHighlight(HighlightLayer);
         Loaded += (_, _) => HideClearButton();
         Input.GotFocus += (_, _) => HideClearButton();
+        Input.TextCompositionStarted += (_, _) => BeginComposition();
+        Input.TextCompositionEnded += (_, _) => EndComposition();
         Sections.PointerMoved += OnResultsPointerMoved;
         // 拖出（PANE-30）：行里有自己处理按下的控件，按下、松开都要收到已处理的事件
         Sections.AddHandler(PointerPressedEvent, new PointerEventHandler(OnResultsPressed), true);
@@ -195,6 +197,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
 
     public void OnShowing(PanelShowContext context)
     {
+        LauncherNative.PaneLauncherImeWatch(1);
+        composing = false;
         activate = context.Activate;
         navigating = false;
         previousWindow = context.PreviousForegroundWindow;
@@ -258,6 +262,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     // 不能只靠 Unloaded：内容岛直接释放时它不一定来。退订常驻对象的事件、停计时器、取消任务、释放附着的合成视觉
     public void Dispose()
     {
+        LauncherNative.PaneLauncherImeWatch(0);
         Icons.Ready -= OnIconReady;
         if (hookedIcons is not null) { hookedIcons.Ready -= OnEngineIconReady; hookedIcons = null; }
         editTimer?.Dispose();
@@ -273,6 +278,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
 
     public void OnHidden()
     {
+        LauncherNative.PaneLauncherImeWatch(0);
+        composing = false;
         hiddenAt = DateTimeOffset.Now;
         editTimer?.Stop();
         delayedEdit = null;
@@ -501,7 +508,34 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     (bool Tab, bool Ctrl, bool Shift)? submitAfterEdit;
     bool waitingForEdit;
 
+    bool composing;
+    void BeginComposition()
+    {
+        composing = true;
+        editTimer?.Stop();
+        delayedEdit = null;
+        submitAfterEdit = null;
+        waitingForEdit = false;
+        if (pending is { } previous) _ = previous.CancelAsync();
+        pending = null;
+    }
+
+    void EndComposition()
+    {
+        if (!composing) return;
+        composing = false;
+        // 部分输入法的最后一次 TextChanged 发生在组词结束之前。
+        // 两种事件顺序均通过同一个编辑计时器合并，避免搜索候选占位符。
+        lastEdit = Environment.TickCount64;
+        ApplyEdit();
+    }
+
     void OnTextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (!composing) ApplyEdit();
+    }
+
+    void ApplyEdit()
     {
         HideClearButton();
         if (aliasItem is not null) { AliasFoot(); return; }   // 编辑别名时输入框装的是别名，不搜索
@@ -1327,6 +1361,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
 
     void OnInputKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (composing) return;
         var ctrl = Down(VirtualKey.Control);
 
         if (aliasItem is not null)
@@ -1447,7 +1482,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         if (e.Key == VirtualKey.Control) ShowResultNumbers(false);
     }
 
-    void OnInputLostFocus(object sender, RoutedEventArgs e) { ShowNumbers(false); ShowResultNumbers(false); }
+    void OnInputLostFocus(object sender, RoutedEventArgs e) { EndComposition(); ShowNumbers(false); ShowResultNumbers(false); }
 
     void OnResultsPointerMoved(object sender, PointerRoutedEventArgs e)
     {
