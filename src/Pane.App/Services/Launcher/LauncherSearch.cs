@@ -225,16 +225,59 @@ internal sealed partial class LauncherSearch:IAppLauncher,ILauncherItemActions,I
     internal static string BuildUrl(SearchEngine engine,string text)=>engine.UrlTemplate.Replace("{query}",Uri.EscapeDataString(text),StringComparison.Ordinal);
     public Task ExecuteAsync(LauncherItem item,CancellationToken cancellationToken) =>
         ExecuteCoreAsync(item, SelectionQuery(item), cancellationToken);
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> openingApps = new();
     async Task ExecuteCoreAsync(LauncherItem item,string? query,CancellationToken cancellationToken,bool allowSwitch=true)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        if (allowSwitch && item.Kind == LauncherItemKind.App && store.Current.Launcher.SwitchToOpenWindow &&
-            ActionApp(item) is {} app && await Task.Run(() => SwitchToApp(app, cancellationToken), cancellationToken).ConfigureAwait(false))
+        if (!allowSwitch || item.Kind != LauncherItemKind.App || !store.Current.Launcher.SwitchToOpenWindow ||
+            ActionApp(item) is not {} app)
         {
-            RecordUse(item.Id);
-            RecordSelection(query,item);
+            await LaunchItemAsync(item, query, cancellationToken).ConfigureAwait(false);
             return;
         }
+        // 同一索引项从查窗到窗口出现只允许一次启动。显式新窗口和不同配置的入口互不影响。
+        if (!openingApps.TryAdd(app.Id, 0))
+        {
+            await Task.Run(() => SwitchToApp(app, cancellationToken), cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        bool watching = false;
+        try
+        {
+            if (await Task.Run(() => SwitchToApp(app, cancellationToken), cancellationToken).ConfigureAwait(false))
+            {
+                RecordUse(item.Id);
+                RecordSelection(query,item);
+                return;
+            }
+            await LaunchItemAsync(item, query, cancellationToken).ConfigureAwait(false);
+            if (app.Packaged || !string.IsNullOrEmpty(app.Target))
+            {
+                var token = lifetime.Token;
+                watching = true;
+                _ = ReleaseWhenVisibleAsync(app, token);
+            }
+        }
+        finally { if (!watching) openingApps.TryRemove(app.Id, out _); }
+    }
+
+    async Task ReleaseWhenVisibleAsync(IndexedApp app, CancellationToken token)
+    {
+        // 创建进程成功通常早于主窗口出现。后台退避检查，不激活窗口，不占用输入线程。
+        try
+        {
+            foreach (int delay in new[] { 150, 350, 750, 1500, 2500, 3000, 3750 })
+            {
+                await Task.Delay(delay, token).ConfigureAwait(false);
+                if (FindAppWindows(app, app.Target).Count != 0) break;
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally { openingApps.TryRemove(app.Id, out _); }
+    }
+
+    async Task LaunchItemAsync(LauncherItem item,string? query,CancellationToken cancellationToken)
+    {
         if (item.Kind == LauncherItemKind.App && store.Current.Launcher.AdminApps.Contains(item.Id))
         {
             await RunCoreAsync(item, LauncherItemAction.RunAsAdmin, query, cancellationToken).ConfigureAwait(false);

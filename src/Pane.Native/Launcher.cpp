@@ -362,6 +362,7 @@ int launcherOpen(const wchar_t* target,int packaged){
 namespace {
 struct WindowQuery {
  const wchar_t* identity;
+ const wchar_t* resolved;
  bool packaged;
  void (__stdcall *found)(HWND);
 };
@@ -396,13 +397,30 @@ BOOL CALLBACK matchAppWindow(HWND window,LPARAM data){
  bool known=query.packaged?GetApplicationUserModelId(process,&appIdCount,identity)==ERROR_SUCCESS:
      QueryFullProcessImageNameW(process,0,identity,&count)!=FALSE;
  CloseHandle(process);
- if(known && _wcsicmp(identity,query.identity)==0)query.found(window);
+ if(known && (_wcsicmp(identity,query.identity)==0 ||
+              (query.resolved && _wcsicmp(identity,query.resolved)==0)))query.found(window);
  return TRUE;
 }
 }
 API void PaneFindAppWindows(const wchar_t* identity,int packaged,void (__stdcall *found)(HWND)){
  Apartment apartment;
- WindowQuery query{identity,packaged!=0,found};
+ // QueryFullProcessImageName 返回实际路径，Scoop current 和普通目录联接则保留在索引中。
+ // 每次查窗只解析一次本地目标，不能改写用于启动的路径、参数或版本隔离目录。
+ wchar_t path[32768]{};
+ const wchar_t* resolved=nullptr;
+ if(!packaged && identity && identity[0] && identity[1]==L':' && identity[2]==L'\\'){
+  wchar_t root[]={identity[0],L':',L'\\',0};
+  if(GetDriveTypeW(root)==DRIVE_FIXED){
+   HANDLE file=CreateFileW(identity,0,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,
+                           nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+   if(file!=INVALID_HANDLE_VALUE){
+    DWORD size=GetFinalPathNameByHandleW(file,path,32768,FILE_NAME_NORMALIZED|VOLUME_NAME_DOS);
+    CloseHandle(file);
+    if(size>6 && size<32768 && wcsncmp(path,L"\\\\?\\",4)==0 && path[5]==L':')resolved=path+4;
+   }
+  }
+ }
+ WindowQuery query{identity,resolved,packaged!=0,found};
  EnumDesktopWindows(GetThreadDesktop(GetCurrentThreadId()),matchAppWindow,reinterpret_cast<LPARAM>(&query));
 }
 API int PaneLauncherOpen(const wchar_t* target,int packaged){

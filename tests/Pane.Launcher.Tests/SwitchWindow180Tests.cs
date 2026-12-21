@@ -90,6 +90,21 @@ static partial class Program
         await search.LaunchAsync(missing.Id, default);
         Check(windows.Queries.Count == finds && executor.Calls.TakeLast(2).SequenceEqual(
             ["open:Fixture!App:True", "open:missing:False"]), "不支持提权的应用与无法解析的快捷方式直接打开");
+        var slow = app with { Id = "app:slow", Target = @"D:\Apps\slow.exe" };
+        using var cold = new LauncherSearch(store, new Index076([slow]), new FakeFiles(),
+            executor, process: process, actionPlatform: platform, appWindows: windows);
+        await cold.Indexing;
+        windows.Handles = [];
+        var start = ApplicationSource.Item(slow, LauncherGroups.Applications);
+        int prior = executor.Calls.Count;
+        await cold.ExecuteAsync(start, default);
+        await cold.ExecuteAsync(start, default);
+        Check(executor.Calls.Count == prior + 1, "窗口尚未出现时再次搜索不会创建第二个进程");
+        windows.Handles = [99];
+        await cold.ExecuteAsync(start, default);
+        Check(windows.Activated.Last() == 99 && executor.Calls.Count == prior + 1, "窗口出现后切换到现有窗口");
+        await cold.RunAsync(start, LauncherItemAction.NewWindow, default);
+        Check(executor.Calls.Count == prior + 2, "显式新窗口仍可执行");
         Console.WriteLine($"PASS 180 assertions={checks-before}");
 
         int UseCount() => JsonSerializer.Deserialize(File.ReadAllText(Path.Combine(root, "launcher-usage.json")),

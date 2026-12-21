@@ -580,7 +580,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         // 本地来源先到：先画；文件搜索回来再用完整结果补上（保留用户已经挪过的选中）
         void Partial(LauncherResult r) => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
-            if (cts.IsCancellationRequested || complete || submitAfterEdit != null) return;
+            if (cts.IsCancellationRequested || complete) return;
             RenderLater(r, query, attachmentMode: false, token: cts, partial: true);
         });
         LauncherResult result;
@@ -625,7 +625,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             renderQueued = false;
-            if (queuedToken?.IsCancellationRequested == true || (queuedPartial && submitAfterEdit != null)) { queuedResult = null; queuedToken = null; return; }
+            if (queuedToken?.IsCancellationRequested == true) { queuedResult = null; queuedToken = null; return; }
             var render = queuedResult!;
             var renderQuery = queuedQuery;
             bool renderAttachmentMode = queuedAttachmentMode, renderKeepSelection = queuedKeepSelection;
@@ -635,6 +635,11 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
                 lastResult = render;
             else
                 Render(render, renderQuery, renderAttachmentMode, renderKeepSelection);
+            // 快速按下 Enter 时，本地应用已经可选，无需再等 Everything。
+            // 其他类型仍等最终结果，避免用未完成的文件搜索选择错误条目。
+            if (queuedPartial && submitAfterEdit != null &&
+                (selected < 0 || selected >= rows.Count || rows[selected].Item.Kind != LauncherItemKind.App))
+                return;
             waitingForEdit = false;
             if (submitAfterEdit is { } submit && Input.Text == renderQuery && menuItem is null && aliasItem is null && !aiMode)
             {
