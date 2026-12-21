@@ -76,6 +76,102 @@ void Policy(){
     Check(std::count_if(selected.begin(),selected.end(),[](const Entry& e){return Key(e.path)==L"c:\\new";})==1,"case and trailing slash deduplication");
     Check(Select(std::vector<Entry>{{nullptr,L"relative",L"",true,0}},[](const auto&){return true;}).empty(),"relative path rejected");
     Check(Select(std::vector<Entry>{{nullptr,L"\\\\server\\share",L"",false,0}},[](const auto&){return true;}).size()==1,"UNC accepted");
+
+    // 解压/压缩软件对话框识别与路径拼装策略
+    auto winrarExtract=std::vector<Control>{
+        {H(10),nullptr,L"#32770",0,true},
+        {H(11),H(10),L"ComboBox",101,true},{H(12),H(11),L"Edit",1001,true},
+        {H(13),H(10),L"SysTreeView32",104,true},{H(14),H(10),L"Button",102,true},{H(15),H(10),L"Button",103,true},
+        {H(16),nullptr,L"Button",IDOK,true},{H(17),nullptr,L"Button",IDCANCEL,true},{H(18),nullptr,L"SysTabControl32",12320,true}
+    };
+    auto r1=pane::folderjump::ResolveDialog(L"#32770",L"WinRAR.exe",winrarExtract);
+    Check(r1.kind==DialogKind::ArchiveFolder&&r1.edit==H(12)&&r1.refreshButton==H(14)&&!r1.trailingSlash,"WinRAR GETEXTRPATH recognized");
+    // 切到高级标签页后常规页隐藏，顶层对话框仍在时仍可保留识别与写入
+    winrarExtract[0].visible=false;winrarExtract[1].visible=false;winrarExtract[2].visible=false;
+    auto r1Hidden=pane::folderjump::ResolveDialog(L"#32770",L"WinRAR.exe",winrarExtract);
+    Check(r1Hidden.kind==DialogKind::ArchiveFolder&&r1Hidden.edit==H(12),"WinRAR GETEXTRPATH survives tab switch");
+    Check(!pane::folderjump::ResolveDialog(L"#32770",L"notepad.exe",winrarExtract),"unrelated process rejected for WinRAR shape");
+
+    auto winrarArc=std::vector<Control>{
+        {H(20),nullptr,L"#32770",0,true},
+        {H(21),H(20),L"ComboBox",102,true},{H(22),H(21),L"Edit",1001,true},
+        {H(23),H(20),L"Button",103,true},{H(24),H(20),L"Button",117,true},{H(25),H(20),L"ComboBox",112,true},
+        {H(26),nullptr,L"Button",IDOK,true},{H(27),nullptr,L"Button",IDCANCEL,true},{H(28),nullptr,L"SysTabControl32",12320,true}
+    };
+    auto r2=pane::folderjump::ResolveDialog(L"#32770",L"winrar.exe",winrarArc);
+    Check(r2.kind==DialogKind::ArchiveFile&&r2.edit==H(22)&&!r2.refreshButton,"WinRAR GETARC recognized as ArchiveFile");
+
+    auto winrarWizard=std::vector<Control>{
+        {H(30),nullptr,L"#32770",0,true},
+        {H(31),H(30),L"Static",100,true},{H(32),H(30),L"Static",102,true},
+        {H(33),H(30),L"ComboBox",103,true},{H(34),H(33),L"Edit",1001,true,0,L"D:\\Out\\Pkg"},
+        {H(35),H(30),L"Button",104,true},
+        {H(36),nullptr,L"Button",12325,true},{H(37),nullptr,L"Button",IDCANCEL,true}
+    };
+    Check(pane::folderjump::ResolveDialog(L"#32770",L"WinRAR.exe",winrarWizard).kind==DialogKind::ArchiveFolder,"WinRAR WIZARDEXTR recognized");
+    winrarWizard[4].text=L"D:\\Out\\demo.rar";
+    Check(pane::folderjump::ResolveDialog(L"#32770",L"WinRAR.exe",winrarWizard).kind==DialogKind::ArchiveFile,"WinRAR WIZARDARC recognized");
+
+    auto winrarConfig=std::vector<Control>{
+        {H(40),nullptr,L"#32770",0,true},
+        {H(41),H(40),L"Edit",101,true},{H(42),H(40),L"Edit",104,true},{H(43),H(40),L"Edit",107,true},{H(44),H(40),L"Edit",109,true},
+        {H(45),nullptr,L"Button",IDOK,true},{H(46),nullptr,L"Button",IDCANCEL,true},{H(47),nullptr,L"SysTabControl32",12320,true}
+    };
+    Check(!pane::folderjump::ResolveDialog(L"#32770",L"WinRAR.exe",winrarConfig),"WinRAR CONFIGPATHS rejected");
+
+    auto sevenZipExtract=std::vector<Control>{
+        {H(50),nullptr,L"Static",3401,true},
+        {H(51),nullptr,L"ComboBox",100,true},{H(52),H(51),L"Edit",1001,true},
+        {H(53),nullptr,L"Button",101,true},{H(54),nullptr,L"ComboBox",102,true},{H(55),nullptr,L"ComboBox",103,true},
+        {H(56),nullptr,L"Button",IDOK,true},{H(57),nullptr,L"Button",IDCANCEL,true}
+    };
+    auto r7z=pane::folderjump::ResolveDialog(L"#32770",L"7zG.exe",sevenZipExtract);
+    Check(r7z.kind==DialogKind::ArchiveFolder&&r7z.edit==H(52)&&r7z.trailingSlash,"7zG Extract recognized");
+    Check(pane::folderjump::ResolveDialog(L"#32770",L"NanaZipG.exe",sevenZipExtract).kind==DialogKind::ArchiveFolder,"NanaZipG Extract recognized");
+
+    auto sevenZipAdd=std::vector<Control>{
+        {H(60),nullptr,L"Static",4001,true},
+        {H(61),nullptr,L"ComboBox",100,true},{H(62),H(61),L"Edit",1001,true},
+        {H(63),nullptr,L"Button",101,true},{H(64),nullptr,L"ComboBox",104,true},{H(65),nullptr,L"ComboBox",102,true},
+        {H(66),nullptr,L"Button",IDOK,true},{H(67),nullptr,L"Button",IDCANCEL,true}
+    };
+    auto r7zAdd=pane::folderjump::ResolveDialog(L"#32770",L"7zG.exe",sevenZipAdd);
+    Check(r7zAdd.kind==DialogKind::ArchiveFile&&r7zAdd.edit==H(62)&&!r7zAdd.trailingSlash,"7zG Add to Archive recognized");
+
+    auto sevenZipFm=std::vector<Control>{
+        {H(70),nullptr,L"Static",100,true},
+        {H(71),nullptr,L"ComboBox",101,true},{H(72),H(71),L"Edit",1001,true},
+        {H(73),nullptr,L"Button",102,true},{H(74),nullptr,L"Button",IDOK,true},{H(75),nullptr,L"Button",IDCANCEL,true}
+    };
+    auto r7zFm=pane::folderjump::ResolveDialog(L"#32770",L"7zFM.exe",sevenZipFm);
+    Check(r7zFm.kind==DialogKind::ArchiveFolder&&r7zFm.edit==H(72)&&r7zFm.trailingSlash,"7zFM Copy/Extract recognized");
+
+    auto zipFldr=std::vector<Control>{
+        {H(80),H(85),L"Edit",1045,true,0},{H(81),H(85),L"Button",1021,true},{H(82),H(85),L"Button",1098,true},
+        {H(83),nullptr,L"Button",12325,true},{H(84),nullptr,L"Button",IDCANCEL,true}
+    };
+    auto rZip=pane::folderjump::ResolveDialog(L"#32770",L"explorer.exe",zipFldr);
+    Check(rZip.kind==DialogKind::ArchiveFolder&&rZip.edit==H(80),"Windows zipfldr extract wizard recognized");
+
+    auto bandizip=std::vector<Control>{
+        {H(90),nullptr,L"ComboBox",200,true},{H(91),H(90),L"Edit",1001,true,0,L"D:\\Downloads\\Demo"},
+        {H(92),nullptr,L"Edit",201,true,ES_PASSWORD,L"D:\\secret"},
+        {H(93),nullptr,L"Button",IDOK,true},{H(94),nullptr,L"Button",IDCANCEL,true}
+    };
+    auto rBandi=pane::folderjump::ResolveDialog(L"#32770",L"Bandizip.exe",bandizip);
+    Check(rBandi.kind==DialogKind::ArchiveFolder&&rBandi.edit==H(91),"Bandizip extract path recognized and password edit ignored");
+    bandizip[1].text=L"D:\\Downloads\\Demo.zip";
+    Check(pane::folderjump::ResolveDialog(L"#32770",L"Bandizip.exe",bandizip).kind==DialogKind::ArchiveFile,"Bandizip archive file path recognized");
+    bandizip.push_back({H(95),nullptr,L"Edit",202,true,0,L"D:\\Other\\Path"});
+    Check(!pane::folderjump::ResolveDialog(L"#32770",L"Bandizip.exe",bandizip),"Bandizip ambiguous multiple path edits rejected");
+
+    Check(pane::folderjump::FormatArchiveFolderPath(L"D:\\Target\\",false)==L"D:\\Target","archive folder strips trailing slash when not needed");
+    Check(pane::folderjump::FormatArchiveFolderPath(L"D:\\",false)==L"D:\\","archive folder keeps drive root slash");
+    Check(pane::folderjump::FormatArchiveFolderPath(L"D:/Target",true)==L"D:\\Target\\","archive folder normalizes and appends slash for 7-Zip");
+    Check(pane::folderjump::CombineArchiveFilePath(L"D:\\Backups",L"probe.rar")==L"D:\\Backups\\probe.rar","archive file preserves relative name");
+    Check(pane::folderjump::CombineArchiveFilePath(L"D:\\Backups\\",L"\"C:\\Old\\My Pack.7z\"")==L"D:\\Backups\\My Pack.7z","archive file preserves leaf from quoted full path");
+    Check(pane::folderjump::CombineArchiveFilePath(L"D:\\Backups",L"old.rar",L"new.zip")==L"D:\\Backups\\new.zip","archive file applies explicit name");
+    Check(pane::folderjump::CombineArchiveFilePath(L"D:\\Backups",L"")==L"D:\\Backups\\","archive file handles empty original");
 }
 std::mutex folderMutex;std::wstring observed;
 std::atomic<int> fileOk=0,overwrite=0;

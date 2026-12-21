@@ -2218,7 +2218,7 @@
   <data name="Files_ExitDialog" xml:space="preserve"><value>不再為對話方塊選擇</value></data>
   <data name="Settings_DialogSearch" xml:space="preserve"><value>搜尋</value></data>
   <data name="Settings_DialogSearch_Show" xml:space="preserve"><value>在對話方塊下方顯示搜尋框</value></data>
-  <data name="Settings_DialogSearch_ShowDescription" xml:space="preserve"><value>「開啟 / 另存新檔」對話方塊出現時在其下方顯示搜尋框；對話方塊位於前景時，按啟動器熱鍵可直接開始搜尋</value></data>
+  <data name="Settings_DialogSearch_ShowDescription" xml:space="preserve"><value>「開啟 / 另存新檔」及常見解壓縮軟體的路徑對話方塊出現時在其下方顯示搜尋框；對話方塊位於前景時，按啟動器熱鍵可直接開始搜尋</value></data>
   <data name="Settings_DialogSearch_Enter" xml:space="preserve"><value>Enter 鍵的操作</value></data>
   <data name="Settings_DialogSearch_EnterDescription" xml:space="preserve"><value>在「開啟」對話方塊的搜尋結果中選取檔案時生效；另一項操作改用 Shift+Enter</value></data>
   <data name="Settings_DialogSearch_EnterOpen" xml:space="preserve"><value>直接開啟</value></data>

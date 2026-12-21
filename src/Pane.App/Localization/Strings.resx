@@ -2218,7 +2218,7 @@
   <data name="Files_ExitDialog" xml:space="preserve"><value>不再为对话框选择</value></data>
   <data name="Settings_DialogSearch" xml:space="preserve"><value>搜索</value></data>
   <data name="Settings_DialogSearch_Show" xml:space="preserve"><value>在对话框下方显示搜索框</value></data>
-  <data name="Settings_DialogSearch_ShowDescription" xml:space="preserve"><value>「打开 / 另存为」对话框出现时在其下方显示搜索框；对话框位于前台时，按启动器热键可直接开始搜索</value></data>
+  <data name="Settings_DialogSearch_ShowDescription" xml:space="preserve"><value>「打开 / 另存为」及常见解压软件的路径对话框出现时在其下方显示搜索框；对话框位于前台时，按启动器热键可直接开始搜索</value></data>
   <data name="Settings_DialogSearch_Enter" xml:space="preserve"><value>Enter 键的操作</value></data>
   <data name="Settings_DialogSearch_EnterDescription" xml:space="preserve"><value>在「打开」对话框的搜索结果中选中文件时生效；另一项操作改用 Shift+Enter</value></data>
   <data name="Settings_DialogSearch_EnterOpen" xml:space="preserve"><value>直接打开</value></data>

@@ -20,11 +20,52 @@ using namespace pane::folderjump;
 namespace {
 struct Apartment { HRESULT hr=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);~Apartment(){if(SUCCEEDED(hr))CoUninitialize();} };
 std::wstring Class(HWND h){wchar_t text[128]{};GetClassNameW(h,text,128);return text;}
+std::wstring ProcessFileName(HWND h){
+    DWORD pid=0;GetWindowThreadProcessId(h,&pid);if(!pid)return {};
+    HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pid);if(!process)return {};
+    std::wstring path(32768,L'\0');DWORD length=static_cast<DWORD>(path.size());
+    bool ok=QueryFullProcessImageNameW(process,0,path.data(),&length)!=FALSE;
+    CloseHandle(process);if(!ok)return {};
+    path.resize(length);
+    return ToLowerAscii(PathFindFileNameW(path.c_str()));
+}
+bool ReadFilename(HWND edit,std::wstring& text,UINT timeout=50);
+std::vector<Control> CollectControls(HWND h){
+    std::vector<Control> children;
+    EnumChildWindows(h,[](HWND child,LPARAM data)->BOOL{
+        auto& list=*reinterpret_cast<std::vector<Control>*>(data);
+        list.push_back({child,GetParent(child),Class(child),GetDlgCtrlID(child),IsWindowVisible(child)!=FALSE,static_cast<DWORD>(GetWindowLongPtrW(child,GWL_STYLE)),{}});
+        return TRUE;
+    },reinterpret_cast<LPARAM>(&children));
+    return children;
+}
 HWND Filename(HWND h){
     if(Class(h)!=L"#32770")return nullptr;
-    std::vector<Control> children;
-    EnumChildWindows(h,[](HWND child,LPARAM data)->BOOL{auto& list=*reinterpret_cast<std::vector<Control>*>(data);list.push_back({child,GetParent(child),Class(child),GetDlgCtrlID(child),IsWindowVisible(child)!=FALSE});return TRUE;},reinterpret_cast<LPARAM>(&children));
-    return pane::folderjump::Filename(Class(h),children);
+    auto children=CollectControls(h);
+    return pane::folderjump::Filename(L"#32770",children);
+}
+DialogTarget ResolveDialog(HWND h){
+    if(!h||Class(h)!=L"#32770")return {};
+    auto children=CollectControls(h);
+    if(HWND edit=pane::folderjump::Filename(L"#32770",children))return {DialogKind::FileDialog,edit,nullptr,false};
+    auto proc=ProcessFileName(h);
+    if(!IsKnownArchiveProcess(proc))return {};
+    if(IsGenericArchiveProcess(proc)){
+        for(auto& c:children){
+            if(c.visible&&c.type==L"Edit"&&(c.style&(ES_READONLY|ES_PASSWORD|ES_MULTILINE))==0){
+                ReadFilename(c.window,c.text,50);
+            }
+        }
+    }else if(proc==L"winrar.exe"){
+        for(const auto& combo:children){
+            if(combo.visible&&combo.type==L"ComboBox"&&combo.id==103){
+                for(auto& edit:children){
+                    if(edit.visible&&edit.parent==combo.window&&edit.type==L"Edit")ReadFilename(edit.window,edit.text,50);
+                }
+            }
+        }
+    }
+    return pane::folderjump::ResolveDialog(L"#32770",proc,children);
 }
 bool ViewReady(HWND dialog){
     HWND view=nullptr;
@@ -52,7 +93,7 @@ bool Accessible(HWND h){
 }
 constexpr UINT DialogMessageTimeoutMs=1500;
 bool Send(HWND h,UINT message,WPARAM w,LPARAM l,DWORD_PTR& result){return SendMessageTimeoutW(h,message,w,l,SMTO_ABORTIFHUNG|SMTO_BLOCK,DialogMessageTimeoutMs,&result)!=0;}
-bool ReadFilename(HWND edit,std::wstring& text,UINT timeout=50){
+bool ReadFilename(HWND edit,std::wstring& text,UINT timeout){
     wchar_t buffer[32768]{};DWORD_PTR result=0;
     if(!SendMessageTimeoutW(edit,WM_GETTEXT,32768,reinterpret_cast<LPARAM>(buffer),SMTO_ABORTIFHUNG|SMTO_BLOCK,timeout,&result))return false;
     text=buffer;return true;
@@ -63,11 +104,49 @@ bool WriteFilename(HWND edit,const wchar_t* text){
     auto combo=GetParent(edit);
     return Class(combo)!=L"ComboBox"||Send(GetParent(combo),WM_COMMAND,MAKEWPARAM(GetDlgCtrlID(combo),CBN_EDITCHANGE),reinterpret_cast<LPARAM>(combo),result);
 }
+bool WriteArchivePath(HWND edit,const wchar_t* text){
+    DWORD_PTR result=0;
+    auto combo=GetParent(edit);
+    bool inCombo=Class(combo)==L"ComboBox";
+    if(inCombo)Send(combo,CB_SETCURSEL,static_cast<WPARAM>(-1),0,result);
+    if(!Send(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(text),result)||!result)return false;
+    auto length=static_cast<LPARAM>(wcslen(text));
+    Send(edit,EM_SETSEL,static_cast<WPARAM>(length),length,result);
+    if(inCombo)return Send(GetParent(combo),WM_COMMAND,MAKEWPARAM(GetDlgCtrlID(combo),CBN_EDITCHANGE),reinterpret_cast<LPARAM>(combo),result);
+    return Send(GetParent(edit),WM_COMMAND,MAKEWPARAM(GetDlgCtrlID(edit),EN_CHANGE),reinterpret_cast<LPARAM>(edit),result);
+}
 struct InitialFilename {HWND edit=nullptr;std::wstring text;};
 struct Navigation {const wchar_t* name;bool confirm;HANDLE cancel;};
+bool JumpArchive(HWND dialog,const DialogTarget& target,const wchar_t* path,const Navigation* navigation){
+    if(!target||!IsWindowEnabled(dialog)||!IsWindow(target.edit))return false;
+    auto cancelled=[&]{return navigation&&WaitForSingleObject(navigation->cancel,0)==WAIT_OBJECT_0;};
+    if(cancelled())return false;
+    std::wstring nextPath;
+    if(target.kind==DialogKind::ArchiveFile){
+        std::wstring currentText;
+        ReadFilename(target.edit,currentText,DialogMessageTimeoutMs);
+        nextPath=CombineArchiveFilePath(path,currentText,navigation?navigation->name:nullptr);
+    }else{
+        nextPath=FormatArchiveFolderPath(path,target.trailingSlash);
+    }
+    if(cancelled()||!WriteArchivePath(target.edit,nextPath.c_str()))return false;
+    if(target.refreshButton&&IsWindow(target.refreshButton)&&IsWindowVisible(target.refreshButton)){
+        PostMessageW(GetParent(target.refreshButton),WM_COMMAND,MAKEWPARAM(GetDlgCtrlID(target.refreshButton),BN_CLICKED),reinterpret_cast<LPARAM>(target.refreshButton));
+    }
+    SetForegroundWindow(dialog);
+    if(navigation&&navigation->confirm){
+        return PostMessageW(dialog,WM_COMMAND,MAKEWPARAM(IDOK,BN_CLICKED),reinterpret_cast<LPARAM>(GetDlgItem(dialog,IDOK)))!=FALSE;
+    }
+    return true;
+}
 bool Jump(HWND dialog,const wchar_t* path,bool automatic=false,HWND (WINAPI *foreground)()=GetForegroundWindow,const InitialFilename* initial=nullptr,const Navigation* navigation=nullptr){
     if(!path||!PathIsDirectoryW(path)||!Accessible(dialog))return false;
-    HWND edit=Filename(dialog);if(!edit||!IsWindowEnabled(dialog))return false;
+    auto target=ResolveDialog(dialog);if(!target||!IsWindowEnabled(dialog))return false;
+    if(target.kind!=DialogKind::FileDialog){
+        if(automatic)return false;
+        return JumpArchive(dialog,target,path,navigation);
+    }
+    HWND edit=target.edit;
     DWORD pid=0;DWORD thread=GetWindowThreadProcessId(dialog,&pid);
     DWORD_PTR result=0;if(!Send(edit,WM_GETTEXTLENGTH,0,0,result)||result>32767)return false;
     std::vector<wchar_t> original(result+1);
@@ -177,16 +256,16 @@ struct Service {
         if(!pending)return;HWND window=pending;
         if(!config.enabled||foreground()!=window||!IsWindow(window)){CancelPending();return;}
         if(GetTickCount64()>=deadline){if(pendingAutomatic)Diagnostic(L"automatic readiness timeout");CancelPending();return;}
-        auto edit=Filename(window);if(!edit)return;
+        auto target=ResolveDialog(window);if(!target)return;
         if(waitingRecognition){
             Diagnostic(L"delayed recognition succeeded elapsedMs="+std::to_wstring(GetTickCount64()-started));
             waitingRecognition=false;
         }
         Register(window);
-        tracker.Track(config,window,foreground());
-        if(!pendingAutomatic||!config.automatic){CancelPending();return;}
-        std::wstring text;if(!ReadFilename(edit,text))return;
-        {std::lock_guard<std::mutex> lock(mutex);initialFilenames.emplace(window,InitialFilename{edit,text});}
+        tracker.Track(config,window,foreground(),target.kind);
+        if(target.kind!=DialogKind::FileDialog||!pendingAutomatic||!config.automatic){CancelPending();return;}
+        std::wstring text;if(!ReadFilename(target.edit,text))return;
+        {std::lock_guard<std::mutex> lock(mutex);initialFilenames.emplace(window,InitialFilename{target.edit,text});}
         if(!ViewReady(window))return;
         CancelPending();
         trigger(window,3,0,0);
@@ -200,11 +279,12 @@ struct Service {
             for(auto i=activated.begin();i!=activated.end();)if(!IsWindow(i->first))i=activated.erase(i);else ++i;
             activated[window]=++sequence;
         }
-        auto dialog=Filename(window)?window:nullptr;
+        auto target=ResolveDialog(window);
+        auto dialog=target?window:nullptr;
         if(dialog!=keys.dialog||(!dialog&&name==L"#32770"))Diagnostic(dialog?L"foreground recognized=1":L"foreground recognized=0");
         Register(dialog);
-        tracker.Track(config,dialog,window);
-        bool automatic=config.automatic&&name==L"#32770"&&seen.insert(window).second;
+        tracker.Track(config,dialog,window,target.kind);
+        bool automatic=config.automatic&&name==L"#32770"&&(!target||target.kind==DialogKind::FileDialog)&&seen.insert(window).second;
         // 设置变化沿用当前识别窗口期，不增加第二个计时器或延长截止时间。
         if(pending&&automatic)pendingAutomatic=true;
         if(!pending&&name==L"#32770"&&((!dialog&&entered)||automatic)){
@@ -245,8 +325,9 @@ struct Service {
             else if(msg.message==WM_TIMER&&tracker.timer&&msg.wParam==tracker.timer)tracker.Flush(foreground());
             else if(msg.message==WM_TIMER&&tracker.typeTimer&&msg.wParam==tracker.typeTimer)tracker.CheckType(foreground());
             else if(msg.message==WM_HOTKEY&&config.enabled&&keys.dialog&&foreground()==keys.dialog){
-                auto edit=Filename(keys.dialog);RECT r{};
-                if(edit&&GetWindowRect(edit,&r))trigger(keys.dialog,static_cast<int>(msg.wParam),r.left,r.bottom);
+                auto target=ResolveDialog(keys.dialog);RECT r{};
+                HWND anchor=(target.edit&&IsWindowVisible(target.edit))?target.edit:keys.dialog;
+                if(target&&GetWindowRect(anchor,&r))trigger(keys.dialog,static_cast<int>(msg.wParam),r.left,r.bottom);
             }else{TranslateMessage(&msg);DispatchMessageW(&msg);}
         }
         auto disabled=config;disabled.enabled=false;Apply(disabled);current=nullptr;
@@ -313,10 +394,11 @@ using EntryCallback=void(__stdcall*)(const wchar_t*,const wchar_t*,int);
 API void PaneFolderJumpEntries(void* value,EntryCallback callback){try{for(const auto& e:Entries(static_cast<Service*>(value)))callback(e.path.c_str(),e.name.c_str(),e.recent?1:0);}catch(...){}}
 API void PaneReadDialog(HWND window,int filter,DialogCallback callback){
     try{
-        if(!window||!callback||!Filename(window))return;
+        auto target=ResolveDialog(window);
+        if(!window||!callback||!target)return;
         DialogTracker snapshot;
-        snapshot.Describe(window);snapshot.callback=callback;
-        if(filter&&!snapshot.foldersOnly)snapshot.ReadType();
+        snapshot.Describe(window,target.kind);snapshot.callback=callback;
+        if(filter&&target.kind==DialogKind::FileDialog&&!snapshot.foldersOnly)snapshot.ReadType();
         snapshot.Flush(window);
     }catch(...){ /* 外部窗口消失或无法读取时沿用原选区流程。 */ }
 }

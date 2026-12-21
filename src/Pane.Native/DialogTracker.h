@@ -7,6 +7,7 @@ struct DialogTracker {
     DialogCallback callback=nullptr;
     bool filter=false,readType=false,save=false;
     bool foldersOnly=false;
+    DialogKind dialogKind=DialogKind::None;
     std::wstring appName;
     RECT lastRect{};
     int lastFlags=-1;
@@ -66,8 +67,20 @@ struct DialogTracker {
         std::wstring name=PathFindFileNameW(path.c_str());
         auto dot=name.rfind(L'.');return name.substr(0,dot);
     }
-    void Describe(HWND window){
-        dialog=window;foldersOnly=IsFolderPicker(window);save=!foldersOnly&&IsSave(window);
+    void Describe(HWND window, DialogKind kind=DialogKind::None){
+        dialog=window;
+        if(kind==DialogKind::None)kind=ResolveDialog(window).kind;
+        dialogKind=kind;
+        if(kind==DialogKind::ArchiveFolder){
+            foldersOnly=true;
+            save=false;
+        }else if(kind==DialogKind::ArchiveFile){
+            foldersOnly=false;
+            save=true;
+        }else{
+            foldersOnly=IsFolderPicker(window);
+            save=!foldersOnly&&IsSave(window);
+        }
         appName=AppName(window);
     }
     static void CALLBACK Event(HWINEVENTHOOK hook,DWORD,HWND window,LONG object,LONG child,DWORD,DWORD){
@@ -83,8 +96,10 @@ struct DialogTracker {
     static void Release(HWINEVENTHOOK& hook){if(hook)UnhookWinEvent(hook);hook=nullptr;}
     void StopTypeTimer(){if(typeTimer)KillTimer(nullptr,typeTimer);typeTimer=0;}
     void ReadType(){
+        type.clear();
+        if(dialogKind!=DialogKind::FileDialog)return;
         if(!IsWindow(combo))combo=TypeBox(dialog);
-        type.clear();if(combo)ReadFilename(combo,type);
+        if(combo)ReadFilename(combo,type);
     }
     void CheckType(HWND foreground){
         ReadType();
@@ -98,7 +113,7 @@ struct DialogTracker {
         if(timer)KillTimer(nullptr,timer);timer=0;
         StopTypeTimer();Release(location);Release(minimize);Release(state);
         if(active==this)active=nullptr;
-        auto old=dialog;dialog=combo=nullptr;lastFlags=-1;type.clear();lastType.clear();
+        auto old=dialog;dialog=combo=nullptr;dialogKind=DialogKind::None;lastFlags=-1;type.clear();lastType.clear();
         if(old&&callback)callback(nullptr,{},closed?0:-1,L"",L"");
     }
     void Flush(HWND foreground){
@@ -107,8 +122,8 @@ struct DialogTracker {
         RECT bounds{};
         if(FAILED(DwmGetWindowAttribute(dialog,DWMWA_EXTENDED_FRAME_BOUNDS,&bounds,sizeof(bounds)))&&!GetWindowRect(dialog,&bounds))return;
         int flags=(dialog==foreground?1:0)|(IsIconic(dialog)?2:0)|(save?4:0)|(foldersOnly?8:0);
-        // 标准组合框不保证发出选中值变化的 WinEvent。仅在目标前台、可见且启用筛选时复读类型。
-        if(filter&&!foldersOnly&&(flags&3)==1){
+        // 标准组合框不保证发出选中值变化的 WinEvent。仅在标准文件对话框前台、可见且启用筛选时复读类型。
+        if(filter&&dialogKind==DialogKind::FileDialog&&!foldersOnly&&(flags&3)==1){
             if(!typeTimer){typeTimer=SetTimer(nullptr,0,250,nullptr);readType=true;}
         }else StopTypeTimer();
         if(readType){readType=false;ReadType();}
@@ -116,16 +131,16 @@ struct DialogTracker {
         lastRect=bounds;lastFlags=flags;lastType=type;
         callback(dialog,bounds,flags,type.c_str(),appName.c_str());
     }
-    void Track(const Configuration& config,HWND recognized,HWND foreground){
+    void Track(const Configuration& config,HWND recognized,HWND foreground,DialogKind kind=DialogKind::None){
         if(!config.dialogChanged)return;
         if(recognized&&dialog!=recognized){
             // 直接从旧目标切到新目标；null 仅表示关闭。
             callback=nullptr;Stop(false);callback=config.dialogChanged;
-            Describe(recognized);active=this;
+            Describe(recognized,kind);active=this;
             location=Hook(EVENT_OBJECT_LOCATIONCHANGE,EVENT_OBJECT_LOCATIONCHANGE);
             minimize=Hook(EVENT_SYSTEM_MINIMIZESTART,EVENT_SYSTEM_MINIMIZEEND);
             state=Hook(EVENT_OBJECT_STATECHANGE,EVENT_OBJECT_STATECHANGE);
-            readType=filter;
+            readType=filter&&dialogKind==DialogKind::FileDialog;
         }
         Flush(foreground);
     }
