@@ -139,6 +139,40 @@ bool JumpArchive(HWND dialog,const DialogTarget& target,const wchar_t* path,cons
     }
     return true;
 }
+bool FolderPicker(HWND dialog);
+// FOS_PICKFOLDERS 的「选择文件夹」可能直接提交。只操作地址栏，即使地址栏不可用也不点确定。
+bool BrowseFolder(HWND dialog,const wchar_t* path,const Navigation* navigation){
+    auto cancelled=[&]{return navigation&&WaitForSingleObject(navigation->cancel,0)==WAIT_OBJECT_0;};
+    HWND edit=nullptr;
+    EnumChildWindows(dialog,[](HWND window,LPARAM data)->BOOL{
+        if(Class(window)!=L"Address Band Root")return TRUE;
+        auto bar=FindWindowExW(window,nullptr,L"msctls_progress32",nullptr);
+        if(!bar)return TRUE;
+        auto box=FindWindowExW(bar,nullptr,L"ComboBoxEx32",nullptr);
+        auto inner=box?FindWindowExW(box,nullptr,L"ComboBox",nullptr):nullptr;
+        *reinterpret_cast<HWND*>(data)=inner?FindWindowExW(inner,nullptr,L"Edit",nullptr):nullptr;
+        return FALSE;
+    },reinterpret_cast<LPARAM>(&edit));
+    DWORD_PTR result=0;
+    if(!edit||cancelled())return false;
+    SetForegroundWindow(dialog);
+    if(!IsWindowVisible(edit)){
+        if(!PostMessageW(dialog,WM_KEYDOWN,VK_F4,0x003e0001))return false;
+        auto deadline=GetTickCount64()+500;
+        while(!IsWindowVisible(edit)&&!cancelled()&&GetTickCount64()<deadline)Sleep(10);
+    }
+    if(cancelled()||!IsChild(dialog,edit)||!IsWindowVisible(edit)||!Send(edit,EM_SETSEL,0,-1,result))return false;
+    if(!Send(edit,EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(path),result))return false;
+    std::wstring written;
+    if(!ReadFilename(edit,written)||written!=path||cancelled()||!IsWindowVisible(edit))return false;
+    if(!Send(edit,WM_KEYDOWN,VK_RETURN,0x001c0001,result))return false;
+    auto deadline=GetTickCount64()+2000;
+    while(IsWindow(dialog)&&!cancelled()&&GetTickCount64()<deadline){
+        if(!IsWindowVisible(edit)&&ViewReady(dialog))return true;
+        Sleep(20);
+    }
+    return false;
+}
 bool Jump(HWND dialog,const wchar_t* path,bool automatic=false,HWND (WINAPI *foreground)()=GetForegroundWindow,const InitialFilename* initial=nullptr,const Navigation* navigation=nullptr){
     if(!path||!PathIsDirectoryW(path)||!Accessible(dialog))return false;
     auto target=ResolveDialog(dialog);if(!target||!IsWindowEnabled(dialog))return false;
@@ -160,6 +194,7 @@ bool Jump(HWND dialog,const wchar_t* path,bool automatic=false,HWND (WINAPI *for
     if(automatic&&(!ReadFilename(edit,latest,DialogMessageTimeoutMs)||latest!=initial->text||foreground()!=dialog))return false;
     auto cancelled=[&]{return navigation&&WaitForSingleObject(navigation->cancel,0)==WAIT_OBJECT_0;};
     if(cancelled())return false;
+    if(FolderPicker(dialog))return BrowseFolder(dialog,path,navigation);
     bool written=WriteFilename(edit,folder.c_str());
     bool sent=written&&Send(dialog,WM_COMMAND,MAKEWPARAM(IDOK,BN_CLICKED),reinterpret_cast<LPARAM>(GetDlgItem(dialog,IDOK)),result);
     // 系统对话框会把目录导航排入自己的消息队列；等它消费输入后再还原。
@@ -222,6 +257,7 @@ struct DiagnosticRequest { HANDLE done; int bits=0; };
 struct Service;
 thread_local Service* current=nullptr;
 #include "DialogTracker.h"
+bool FolderPicker(HWND dialog){return DialogTracker::IsFolderPicker(dialog);}
 struct Service {
     DialogTracker tracker;
     Trigger trigger;std::thread worker;DWORD thread=0;HANDLE ready=CreateEventW(nullptr,TRUE,FALSE,nullptr);HWINEVENTHOOK hook=nullptr,destroyHook=nullptr;
@@ -266,7 +302,9 @@ struct Service {
         if(target.kind!=DialogKind::FileDialog||!pendingAutomatic||!config.automatic){CancelPending();return;}
         std::wstring text;if(!ReadFilename(target.edit,text))return;
         {std::lock_guard<std::mutex> lock(mutex);initialFilenames.emplace(window,InitialFilename{target.edit,text});}
-        if(!ViewReady(window))return;
+        // Shell 初次显示时可能在同一帧替换文件名控件和列表。仅自动跳转等初始化稳定，
+        // 先前记录的初值仍由 Jump 复核，不覆盖等待期间的手工输入。
+        if(GetTickCount64()-started<100||!ViewReady(window)||!IsWindowEnabled(window))return;
         CancelPending();
         trigger(window,3,0,0);
     }

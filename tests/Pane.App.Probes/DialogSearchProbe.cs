@@ -78,6 +78,31 @@ namespace Pane.Views
             await Task.Delay(200);
             CheckHead();
             if (Expanded || reads != 1 || queries != 1) throw new InvalidOperationException("Clear");
+            BeginComposition();
+            SetQuery("拼");
+            await Task.Delay(220);
+            if (Expanded || queries != 1) throw new InvalidOperationException("IME preedit searched");
+            SetQuery("拼音");
+            EndComposition();
+            for (int i = 0; i < 100 && displayedQuery != "拼音"; i++) await Task.Delay(20);
+            if (displayedQuery != "拼音" || queries != 2) throw new InvalidOperationException("IME commit");
+            var root = System.IO.Directory.CreateTempSubdirectory("PaneBrowse-");
+            var previous = Browse;
+            try
+            {
+                var child = root.CreateSubdirectory("层一");
+                child.CreateSubdirectory("层二");
+                root.CreateSubdirectory("Other");
+                Browse = (_, _) => Task.FromResult(true);
+                await EnterDirectory(root.FullName);
+                SetQuery("层");
+                for (int i = 0; i < 100 && displayedQuery != "层"; i++) await Task.Delay(20);
+                if (items.Count != 1 || items[0].Item.Name != "层一") throw new InvalidOperationException("Scoped search");
+                await EnterDirectory(items[0].Item.Path);
+                for (int i = 0; i < 100 && displayedQuery != ""; i++) await Task.Delay(20);
+                if (items.Count != 1 || items[0].Item.Name != "层二" || queries != 2) throw new InvalidOperationException("Drill down");
+            }
+            finally { Browse = previous; ResetSearch(); root.Delete(true); }
         }
     }
 }

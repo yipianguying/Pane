@@ -528,6 +528,9 @@ public sealed partial class GlassPanel : IDisposable
                 TickRequested?.Invoke();
             }
         }
+        // 候选窗属于 UI 线程。跟随实际激活的输入宿主，覆盖点击搜索、剪贴板从被动转主动等路径。
+        if(h==Input && m==6 && interactive && !demo)
+            Services.Launcher.LauncherNative.PaneLauncherImeWatch((w&0xffff)!=0 ? 1 : 0);
         if(h==Input && m==0x21 && Passive)return 3;   // 不激活方式：点面板不激活（MA_NOACTIVATE）
         if(m==0x10){Hide();return 0;}
         if(m==0x14)return 1;

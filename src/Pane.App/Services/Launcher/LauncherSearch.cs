@@ -238,13 +238,13 @@ internal sealed partial class LauncherSearch:IAppLauncher,ILauncherItemActions,I
         // 同一索引项从查窗到窗口出现只允许一次启动。显式新窗口和不同配置的入口互不影响。
         if (!openingApps.TryAdd(app.Id, 0))
         {
-            await Task.Run(() => SwitchToApp(app, cancellationToken), cancellationToken).ConfigureAwait(false);
+            await LauncherAppOpener.Background(() => SwitchToApp(app, cancellationToken), cancellationToken).ConfigureAwait(false);
             return;
         }
         bool watching = false;
         try
         {
-            if (await Task.Run(() => SwitchToApp(app, cancellationToken), cancellationToken).ConfigureAwait(false))
+            if (await LauncherAppOpener.Background(() => SwitchToApp(app, cancellationToken), cancellationToken).ConfigureAwait(false))
             {
                 RecordUse(item.Id);
                 RecordSelection(query,item);

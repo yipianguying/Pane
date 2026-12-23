@@ -172,7 +172,11 @@ internal sealed class WindowsLauncherExecutor(Action<string> showPanel,Func<stri
         if(result<0)throw new System.ComponentModel.Win32Exception(-result);
         throw new InvalidOperationException(Strings.Common_SystemOperationFailed);
     }
-    static Task Run(Func<int> action,CancellationToken token,string? target=null)=>Task.Run(()=>{token.ThrowIfCancellationRequested();CheckResult(action(),target);},token);
+    static Task Run(Func<int> action,CancellationToken token,string? target=null)=>LauncherAppOpener.BackgroundAsync(()=>{
+        token.ThrowIfCancellationRequested();
+        CheckResult(action(),target);
+        return Task.CompletedTask;
+    },token);
     public Task OpenAsync(string target,bool packaged,CancellationToken token)=>Run(()=>LauncherNative.PaneLauncherOpen(target,packaged?1:0),token,target);
 
     [DllImport("Pane.Native.dll", CharSet=CharSet.Unicode, CallingConvention=CallingConvention.Cdecl)]
@@ -228,10 +232,12 @@ internal sealed class WindowsLauncherExecutor(Action<string> showPanel,Func<stri
         return start;
     }
 
+    [DllImport("user32.dll")] static extern bool AllowSetForegroundWindow(int processId);
+
     public Task OpenAppAsync(IndexedApp app, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        return Task.Run(async () =>
+        return LauncherAppOpener.BackgroundAsync(async () =>
         {
             var start = ScoopAppStart(app);
             token.ThrowIfCancellationRequested();
@@ -240,6 +246,8 @@ internal sealed class WindowsLauncherExecutor(Action<string> showPanel,Func<stri
             {
                 using var child = Process.Start(start);
                 CheckResult(child == null ? 0 : 1, start.FileName);
+                // 与 Shell 分支一致，把前台权限交给这一次创建的子进程。
+                if (child != null) AllowSetForegroundWindow(child.Id);
             }
             catch (System.ComponentModel.Win32Exception error) when (error.NativeErrorCode == 740)
             {

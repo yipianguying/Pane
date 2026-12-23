@@ -197,7 +197,6 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
 
     public void OnShowing(PanelShowContext context)
     {
-        LauncherNative.PaneLauncherImeWatch(1);
         composing = false;
         activate = context.Activate;
         navigating = false;
@@ -262,7 +261,6 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     // 不能只靠 Unloaded：内容岛直接释放时它不一定来。退订常驻对象的事件、停计时器、取消任务、释放附着的合成视觉
     public void Dispose()
     {
-        LauncherNative.PaneLauncherImeWatch(0);
         Icons.Ready -= OnIconReady;
         if (hookedIcons is not null) { hookedIcons.Ready -= OnEngineIconReady; hookedIcons = null; }
         editTimer?.Dispose();
@@ -278,7 +276,6 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
 
     public void OnHidden()
     {
-        LauncherNative.PaneLauncherImeWatch(0);
         composing = false;
         hiddenAt = DateTimeOffset.Now;
         editTimer?.Stop();

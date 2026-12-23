@@ -30,6 +30,10 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
     readonly List<(Item Item, Grid Row)> items = [];
     int selected = -1;
     CancellationTokenSource? search;
+    bool composing;
+    string? directory;
+    CancellationTokenSource? browsing;
+    internal Func<string, CancellationToken, Task<bool>>? Browse { get; set; }
     readonly Microsoft.UI.Dispatching.DispatcherQueueTimer debounce;
 
     public const double CollapsedHeight = 40, ListMax = 312, FootHeight = 33;
@@ -42,6 +46,9 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
             if (!Expanded && !string.IsNullOrWhiteSpace(Input.Text)) ScheduleSearch();
         };
         Controls.PaneCaret.Attach(Input);
+        Input.TextCompositionStarted += (_, _) => BeginComposition();
+        Input.TextCompositionEnded += (_, _) => EndComposition();
+        Input.LostFocus += (_, _) => EndComposition();
         highlight = new SlidingHighlight(HighlightLayer);
         debounce = DispatcherQueue.CreateTimer();
         debounce.IsRepeating = false;
@@ -99,7 +106,7 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
         if (Up != up) { Up = up; Arrange(); }
         FilterChip.Visibility = info.Extensions is { Count: > 0 } ? Visibility.Visible : Visibility.Collapsed;
         FilterText.Text = string.Format(Strings.DialogSearch_FilterChip, info.FilterName ?? string.Join("、", info.Extensions ?? []));
-        if (changedDialog) { Input.Text = ""; Collapse(); }
+        if (changedDialog) ResetSearch();
     }
 
     // 往上展开：结果和按键提示放在搜索行上面（原型 .dsb.up 的 column-reverse）
@@ -138,7 +145,18 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
     public UIElement? DragRegion => null;
     public void OnShowing(PanelShowContext context) { }
     public void OnShown() { }
-    public void OnHidden() { Collapse(); }
+    public void OnHidden() => ResetSearch();
+
+    void ResetSearch()
+    {
+        composing = false;
+        browsing?.Cancel();
+        browsing = null;
+        directory = null;
+        Input.PlaceholderText = Strings.DialogSearch_Placeholder;
+        Input.Text = "";
+        Collapse();
+    }
 
     /// <summary>设计预览：预先填入搜索词。</summary>
     public void SetQuery(string text) { Input.Text = text; Input.SelectionStart = text.Length; }
@@ -170,13 +188,28 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
         LayoutChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    void BeginComposition()
+    {
+        composing = true;
+        debounce.Stop();
+        search?.Cancel();
+    }
+
+    void EndComposition()
+    {
+        if (!composing) return;
+        composing = false;
+        ScheduleSearch();
+    }
+
     void OnTextChanged(object sender, TextChangedEventArgs e) => ScheduleSearch();
 
     void ScheduleSearch()
     {
+        if (composing || browsing != null) return;
         debounce.Stop();
         search?.Cancel();
-        if (string.IsNullOrWhiteSpace(Input.Text))
+        if (directory == null && string.IsNullOrWhiteSpace(Input.Text))
         {
             // 历史按钮清空输入后也会异步收到 TextChanged。
             if (displayedQuery != "") Collapse();
@@ -190,14 +223,25 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
 
     async Task Refresh(bool history = false)
     {
+        if (composing || browsing != null) return;
         var q = Input.Text.Trim();
-        if (q.Length == 0 && !history) return;
+        if (q.Length == 0 && !history && directory == null) return;
         search?.Cancel();
         var token = (search = new CancellationTokenSource()).Token;
         var list = new List<Item>();
         string? problem = null;
         int total = 0;
-        if (q.Length == 0)
+        if (directory is { } parent)
+        {
+            // 只枚举本层，取消过时的请求。限定创建的 XAML 行数，继续输入可缩小范围。
+            try
+            {
+                list = await Task.Run(() => Children(parent, q, token), token);
+            }
+            catch (OperationCanceledException) { return; }
+            catch (Exception e) { problem = e.Message; }
+        }
+        else if (q.Length == 0)
         {
             try
             {
@@ -253,14 +297,14 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
         if (items.Count == 0)
             Rows.Children.Add(new TextBlock
             {
-                Text = problem ?? (Input.Text.Trim().Length == 0 ? Strings.FolderJump_Empty : Strings.DialogSearch_NoMatches),
+                Text = problem ?? (directory == null && displayedQuery == "" ? Strings.FolderJump_Empty : Strings.DialogSearch_NoMatches),
                 HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 16, 0, 16), TextWrapping = TextWrapping.Wrap,
                 FontFamily = HintLabelProto.FontFamily, FontSize = 12, Foreground = HintLabelProto.Foreground,
             });
         LayoutChanged?.Invoke(this, EventArgs.Empty);
         UpdateLayout();
         if (items.Count > 0) Select(0, scroll: false);
-        else Hints.Children.Clear();
+        else BuildHints();
         Scroller.ChangeView(null, Up ? Scroller.ScrollableHeight : 0, null, true);
     }
 
@@ -350,6 +394,41 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
 
     // ---------------- 动作 ----------------
 
+    static List<Item> Children(string parent, string query, CancellationToken token)
+    {
+        List<Item> result = [];
+        foreach (var path in System.IO.Directory.EnumerateDirectories(parent))
+        {
+            token.ThrowIfCancellationRequested();
+            var name = System.IO.Path.GetFileName(path);
+            int at = name.IndexOf(query, StringComparison.OrdinalIgnoreCase);
+            if (at < 0) continue;
+            result.Add(new Item(path, name, true, "folders", query.Length == 0 ? null : [new TextSpan(at, query.Length)]));
+            if (result.Count == 32) break;
+        }
+        result.Sort((a,b) => StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name));
+        return result;
+    }
+
+    async Task EnterDirectory(string path)
+    {
+        if (browsing != null || Browse == null) return;
+        using var request = browsing = new CancellationTokenSource();
+        debounce.Stop();
+        search?.Cancel();
+        bool entered;
+        try { entered = await Browse(path, request.Token); }
+        catch (OperationCanceledException) { return; }
+        finally { if (browsing == request) browsing = null; }
+        if (request.IsCancellationRequested || !entered) return;
+        directory = path;
+        Input.PlaceholderText = path;
+        Input.Text = "";
+        Collapse();
+        FocusSearch();
+        ScheduleSearch();
+    }
+
     enum Action { Enter, Shift, Ctrl }
 
     (string[] keys, string label)[] HintItems()
@@ -357,7 +436,7 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
         var it = selected >= 0 && selected < items.Count ? items[selected].Item : null;
         var list = new List<(string[], string)> { (["↑", "↓"], Strings.Clipboard_Select) };
         if (it is { More: true }) list.Add((["Enter"], Strings.Launcher_OpenFiles));
-        else if (it is { Folder: true }) list.Add((["Enter"], Strings.DialogSearch_Jump));
+        else if (it is { Folder: true }) list.Add((["Enter"], Info?.FoldersOnly == true ? Strings.DialogSearch_Enter : Strings.DialogSearch_Jump));
         else if (it is not null && Info?.Save == true) { list.Add((["Enter"], Strings.DialogSearch_SaveHere)); list.Add((["Ctrl", "+", "Enter"], Strings.DialogSearch_UseName)); }
         else if (it is not null)
         {
@@ -365,7 +444,8 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
             list.Add((["Shift", "+", "Enter"], OpenOnEnter ? Strings.DialogSearch_FillName : Strings.DialogSearch_OpenNow));
         }
         if (it is { More: false } && HasMore) list.Add((["Tab"], Strings.DialogSearch_ViewAllHint));
-        list.Add((["Esc"], Strings.Common_Collapse));
+        if (directory != null && Input.Text.Length == 0) list.Add((["Backspace"], Strings.DialogSearch_Parent));
+        list.Add((["Esc"], directory != null ? Strings.DialogSearch_Global : Strings.Common_Collapse));
         return list.ToArray();
     }
 
@@ -381,10 +461,15 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
 
     void Run(Item it, Action how)
     {
-        if (displayedQuery != Input.Text.Trim()) return;
+        if (composing || browsing != null || displayedQuery != Input.Text.Trim()) return;
         if (it.More) { OpenAll(); return; }
         var q = Input.Text.Trim();
-        if (q.Length > 0) Chosen?.Invoke(this, (q, it.Path));
+        if (q.Length > 0 && directory == null) Chosen?.Invoke(this, (q, it.Path));
+        if (it.Folder && Info?.FoldersOnly == true && Browse != null)
+        {
+            _ = EnterDirectory(it.Path);
+            return;
+        }
         var dir = it.Folder ? it.Path : System.IO.Path.GetDirectoryName(it.Path);
         if (dir is null) return;
         if (it.Folder) Navigate?.Invoke(this, (dir, null, false));
@@ -400,9 +485,14 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
 
     void OnInputKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (composing) return;
         bool Down(VirtualKey k) => Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down);
         switch (e.Key)
         {
+            case VirtualKey.Back when directory != null && Input.Text.Length == 0:
+                if (System.IO.Path.GetDirectoryName(directory) is { Length: > 0 } parent) _ = EnterDirectory(parent);
+                else ResetSearch();
+                break;
             case VirtualKey.Up or VirtualKey.Down when !Expanded && string.IsNullOrWhiteSpace(Input.Text):
                 ShowHistory(); break;
             case VirtualKey.Down: if (Expanded) Select(selected + 1); break;
@@ -412,7 +502,8 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
                 break;
             case VirtualKey.Tab when HasMore && displayedQuery == Input.Text.Trim(): OpenAll(); break;
             case VirtualKey.Escape:
-                if (Input.Text.Length > 0) Input.Text = "";
+                if (directory != null || browsing != null) ResetSearch();
+                else if (Input.Text.Length > 0) Input.Text = "";
                 else { Collapse(); ReturnFocus?.Invoke(this, EventArgs.Empty); }
                 break;
             default: return;
@@ -422,6 +513,7 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
 
     void OnExplorerClick(object sender, RoutedEventArgs e)
     {
+        ResetSearch();
         // 同 Ctrl+G：跳到最近用的开着的文件夹（资源管理器或 Arke，199：服务已把更近用过的那组排在前面）；没有开着的就列出文件夹
         var first = Entries().FirstOrDefault(x => x.Source != FolderJumpSource.Recent);
         if (first is null) { ShowHistory(); return; }
@@ -432,8 +524,7 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
 
     void ShowHistory()
     {
-        debounce.Stop();
-        Input.Text = "";
+        ResetSearch();
         FocusSearch();
         _ = Refresh(history: true);
     }

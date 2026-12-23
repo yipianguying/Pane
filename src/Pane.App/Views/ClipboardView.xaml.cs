@@ -87,6 +87,13 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         this.history = history;
         InitializeComponent();
         Controls.PaneCaret.Attach(Input);
+        searchTimer = DispatcherQueue.CreateTimer();
+        searchTimer.Interval = TimeSpan.FromMilliseconds(55);
+        searchTimer.IsRepeating = false;
+        searchTimer.Tick += (_, _) => { if (visible && !composing && !InMode) Render(keepSelection: false); };
+        Input.TextCompositionStarted += (_, _) => { composing = true; searchTimer.Stop(); };
+        Input.TextCompositionEnded += (_, _) => EndComposition();
+        Input.LostFocus += (_, _) => EndComposition();
         highlight = new SlidingHighlight(HighlightLayer);
         chipHighlight = new SlidingHighlight(ChipHighlightLayer, size => size.Height / 2);
         Chips.ItemsSource = chips;
@@ -232,6 +239,8 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
     {
         // 收起后放掉行和缩略图，常驻只留服务里的文本和元数据
         visible = false;
+        composing = false;
+        searchTimer.Stop();
         history.Changed -= OnHistoryChanged;
         if (transferHooked is { } transfer) transfer.Progress -= OnFileProgress;
         transferHooked = null;
@@ -275,21 +284,35 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
     {
         if (!visible) return;
         tagColors = null;
+        if (composing || searchTimer.IsRunning) return;
         if (mode == ClipMode.Tags) { if (modeTarget is { } t) modeTarget = Fresh(t.Id) ?? t; RenderTags(opSel); }
         else if (mode == ClipMode.None) Render(keepSelection: true);
     });
 
     // ---------------- 渲染 ----------------
 
-    void OnTextChanged(object sender, TextChangedEventArgs e)
+    readonly Microsoft.UI.Dispatching.DispatcherQueueTimer searchTimer;
+    bool composing;
+    void EndComposition()
     {
-        if (!visible || suppressText) return;
+        if (!composing) return;
+        composing = false;
+        // 和最后一次 TextChanged 合并，兼容两种上屏事件顺序。
+        ApplySearchText();
+    }
+
+    void OnTextChanged(object sender, TextChangedEventArgs e) => ApplySearchText();
+
+    void ApplySearchText()
+    {
+        if (!visible || suppressText || composing) return;
         if (mode == ClipMode.Tags) { RenderTags(0); return; }
         // 打开时已经按这段文字同步画过（PANE-24），只跳过紧接着到的这一次
         if (renderedText is { } done) { renderedText = null; if (mode == ClipMode.None && Input.Text == done) return; }
         if (mode == ClipMode.Menu) { LeaveMode(keepTyping: true); return; }   // 操作列表里打字：退回列表接着搜
         if (mode == ClipMode.Edit) return;
-        Render(keepSelection: false);
+        searchTimer.Stop();
+        searchTimer.Start();
     }
 
     // 面板开着时顺序冻结：固定 / 取消固定、粘贴后挪到最前都只改条目本身（图钉变实心 / 空心），不挪位置、列表不跟着跑；
@@ -300,6 +323,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
     void Render(bool keepSelection)
     {
         if (InMode) return;
+        searchTimer.Stop();
         var (q, qTags, qDevs) = ParseQuery(Input.Text);
         var keep = keepSelection ? SelectedRow?.Entry.Id : null;
         var keepMore = keepSelection && more is not null && selected == more.Index;
@@ -507,6 +531,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
 
     void OnInputKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (composing) return;
         bool Down(VirtualKey k) => InputKeyboardSource.GetKeyStateForCurrentThread(k).HasFlag(CoreVirtualKeyStates.Down);
         var ctrl = Down(VirtualKey.Control);
         var shift = Down(VirtualKey.Shift);
@@ -556,13 +581,15 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
     /// </summary>
     public void HandleKey(PanelKeyPress press)
     {
+        // 在连续输入结束后立刻按 Enter，也必须使用最新筛选结果。
+        if (searchTimer.IsRunning && !InMode) Render(keepSelection: false);
         if (press.Key == PanelKey.PinPanel) { TogglePinned(); return; }   // 哪种模式下都能钉住 / 取消
         if (ModeKey(press)) return;
         switch (press.Key)
         {
             case PanelKey.More: OpenMenu(); break;
             case PanelKey.Tags: if (SelectedRow is { } tr) OpenTags(tr.Entry); break;
-            case PanelKey.Edit: if (SelectedRow is { } er) StartEdit(er.Entry); break;
+            case PanelKey.Edit: if (SelectedRow is { IsMasked: false } er) StartEdit(er.Entry); break;   // 敏感条目不进编辑（PANE-98）
             case PanelKey.Quick:
                 var i = lineStart + press.Number - 1; // 编号只给时间线
                 if (press.Number is >= 1 and <= 9 && i < matched.Count)
@@ -580,7 +607,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
                 else _ = Paste(plainText: press.Key == PanelKey.ShiftEnter);
                 break;
             case PanelKey.Pin: if (SelectedRow is { } p) TogglePin(p); break;
-            case PanelKey.Send: if (SelectedRow is { } t && ModuleGate.On(Contracts.ModuleIds.Launcher)) Send(t); break;
+            case PanelKey.Send: if (SelectedRow is { IsMasked: false } t && ModuleGate.On(Contracts.ModuleIds.Launcher)) Send(t); break;
             case PanelKey.Words: if (SelectedRow is { } w && (w.CanSplit || w.CanRecognize)) Words(w); break;
             case PanelKey.Delete: if (!InMode && SelectedRow is { } d) Delete(d); break;
             case PanelKey.NextFilter or PanelKey.PrevFilter: StepFilter(press.Key == PanelKey.NextFilter ? 1 : -1); break;
@@ -771,6 +798,8 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
     public event EventHandler<ClipEntry>? OpenWords;
     /// <summary>操作列表「存为备忘录」（123）：文字条目存成一条新备忘录。</summary>
     public event EventHandler<ClipEntry>? SaveMemo;
+    /// <summary>操作列表「存入密钥库」（PANE-99）：宿主打开设置 → Agent 接口的存入表单（剪贴板收起）。</summary>
+    public event EventHandler<ClipEntry>? SaveToVault;
     public void Words(ClipRow row) { if (row.CanRecognize) OpenImage?.Invoke(this, row.Entry); else OpenWords?.Invoke(this, row.Entry); }
     /// <summary>识别图片（162）：图片条目的行尾按钮、操作列表、Ctrl+B。</summary>
     public event EventHandler<ClipEntry>? OpenImage;

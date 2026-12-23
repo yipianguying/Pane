@@ -223,6 +223,7 @@ void RealDialog(int kind,const std::wstring& start,const std::wstring& target){
         foreground=GetForegroundWindow()==dialog;
         if(legacy){wchar_t path[32768]{};Send(dialog,CDM_GETFOLDERPATH,32768,reinterpret_cast<LPARAM>(path),result);navigated=Key(path)==Key(target);logFile<<"legacy path result="<<result<<" length="<<wcslen(path)<<" matchesStart="<<(Key(path)==Key(start))<<std::endl;}
         else{std::lock_guard<std::mutex> lock(folderMutex);navigated=Key(observed)==Key(target);}
+        if(kind==5)restored=std::wstring(text)==std::filesystem::path(target).filename().wstring();
         DestroyWindow(other);PostMessageW(dialog,WM_CLOSE,0,0);
     });
     if(kind>=6){
@@ -353,11 +354,14 @@ void AutomaticDialog(int mode,const std::wstring& start,const std::wstring& targ
         if(!legacy&&autoJumps==1){
             // 新式对话框会异步切换 Shell 视图，等本次目标目录和控件到位后再模拟返回、改键。
             auto deadline=GetTickCount64()+2000;
-            bool ready=false;
+            bool ready=false,previousReady=false;
             do{
                 bool atTarget;
                 {std::lock_guard<std::mutex> lock(folderMutex);atTarget=Key(observed)==Key(target);}
-                ready=atTarget&&Filename(window)==edit&&ViewReady(window);
+                // Shell 会短暂同时显示旧列表和新列表；连续两次读到同一文件名框后再模拟重新进入。
+                bool currentReady=atTarget&&Filename(window)==edit&&ViewReady(window);
+                ready=previousReady&&currentReady;
+                previousReady=currentReady;
                 if(ready)break;
                 Sleep(20);
             }while(GetTickCount64()<deadline);

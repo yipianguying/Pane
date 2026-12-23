@@ -14,6 +14,7 @@
 #include <vector>
 #include <string>
 #include <atomic>
+#include <optional>
 #include "BoundedOpen.h"
 #include "LauncherOpenPolicy.h"
 using Microsoft::WRL::ComPtr;
@@ -403,7 +404,9 @@ BOOL CALLBACK matchAppWindow(HWND window,LPARAM data){
 }
 }
 API void PaneFindAppWindows(const wchar_t* identity,int packaged,void (__stdcall *found)(HWND)){
- Apartment apartment;
+ // 只有打包应用需要窗口属性存储。桌面程序查窗不初始化和卸载 COM。
+ std::optional<Apartment> apartment;
+ if(packaged)apartment.emplace();
  // QueryFullProcessImageName 返回实际路径，Scoop current 和普通目录联接则保留在索引中。
  // 每次查窗只解析一次本地目标，不能改写用于启动的路径、参数或版本隔离目录。
  wchar_t path[32768]{};
