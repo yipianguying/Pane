@@ -62,6 +62,20 @@ namespace Pane.Views
             Input.Text = "你好世界";
             await WaitForQuery("你好世界");
 
+            // 模拟刚发生过慢布局。连续退格到空后立刻重输，不应为中间的首页启动搜索。
+            slowRenderUntil = Environment.TickCount64 + 3000;
+            foreach (var text in new[] { "你", "", "fa" })
+            {
+                Input.Text = text;
+                await Task.Delay(30);
+                if (delayedEdit != text || pending != null || !waitingForEdit)
+                    throw new InvalidOperationException("Intermediate edit started a search");
+            }
+            FlushEdit(); // Enter / Tab 走同一条立即提交路径
+            if (delayedEdit != null || pending == null) throw new InvalidOperationException("Edit not flushed");
+            await WaitForQuery("fa");
+            slowRenderUntil = 0;
+
             var samples = new List<double>();
             for (int i = 0; i < 10; i++)
             {

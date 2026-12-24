@@ -208,7 +208,9 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
     {
         if (composing || browsing != null) return;
         debounce.Stop();
-        search?.Cancel();
+        // 立即标记过期，避免文件搜索的取消回调占用按键处理线程。
+        if (search is { } previous) _ = previous.CancelAsync();
+        search = null;
         if (directory == null && string.IsNullOrWhiteSpace(Input.Text))
         {
             // 历史按钮清空输入后也会异步收到 TextChanged。

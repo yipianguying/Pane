@@ -4,6 +4,9 @@ internal static class StartupDirectory
 {
     public static void Initialize(string[] args)
     {
+        // Scoop 直启、ShellExecute 和原生启动入口都会继承 Pane 的进程环境。
+        // 只在启动阶段处理一次，避免在并发启动时临时修改环境。
+        if (args.FirstOrDefault() != "--launcher-index") RestoreTerminalColors();
         // 保留调用者传入的相对路径语义，再释放启动目录的句柄。
         foreach (string name in new[] { "PANE_DATA_DIR", "PANE_RESULT" })
             if (Environment.GetEnvironmentVariable(name) is { Length: > 0 } value)
@@ -15,5 +18,22 @@ internal static class StartupDirectory
         // 受限环境里用户目录可能为空，退回 Windows 目录。两者都不受安装与卸载影响，不在其中写入文件。
         string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         Environment.CurrentDirectory = Directory.Exists(home) ? home : Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+    }
+
+    internal static void RestoreTerminalColors()
+    {
+        const string name = "NO_COLOR";
+        if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name))) return;
+        try
+        {
+            // 保留用户或系统设置的禁色偏好，清除启动脚本临时传下来的值。
+            if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.User)) &&
+                string.IsNullOrEmpty(Environment.GetEnvironmentVariable(name, EnvironmentVariableTarget.Machine)))
+                Environment.SetEnvironmentVariable(name, null);
+        }
+        catch (Exception e) when (e is System.Security.SecurityException or UnauthorizedAccessException or IOException)
+        {
+            // 无权读取持久设置时沿用原环境，不影响启动。
+        }
     }
 }

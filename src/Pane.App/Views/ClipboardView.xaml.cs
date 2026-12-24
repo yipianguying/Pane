@@ -88,7 +88,8 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         InitializeComponent();
         Controls.PaneCaret.Attach(Input);
         searchTimer = DispatcherQueue.CreateTimer();
-        searchTimer.Interval = TimeSpan.FromMilliseconds(55);
+        // 历史筛选和列表布局共用输入线程。低配机合并连续编辑，提交键仍会立即刷新。
+        searchTimer.Interval = TimeSpan.FromMilliseconds(Environment.ProcessorCount <= 4 ? 120 : 55);
         searchTimer.IsRepeating = false;
         searchTimer.Tick += (_, _) => { if (visible && !composing && !InMode) Render(keepSelection: false); };
         Input.TextCompositionStarted += (_, _) => { composing = true; searchTimer.Stop(); };
@@ -544,7 +545,7 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
         bool textCopy = mods == KeyModifiers.Ctrl && e.Key == VirtualKey.C && Input.SelectionLength > 0;
         PanelKeyPress? press =
             textCopy ? null :
-            KeyBindings(Settings_).FirstOrDefault(b => b.Modifiers == mods && b.VirtualKey == (ushort)e.Key) is { VirtualKey: > 0 } bound ? new(bound.Key) :
+            MatchBinding(Settings_, mods, (ushort)e.Key) is { } bound ? new(bound) :
             alt && !ctrl && e.Key >= VirtualKey.Number1 && e.Key <= VirtualKey.Number9 ? new(PanelKey.Quick, e.Key - VirtualKey.Number1 + 1) :
             // 操作列表里数字键直接执行（不带修饰键）
             mode == ClipMode.Menu && !ctrl && !alt && !shift && e.Key >= VirtualKey.Number1 && e.Key <= VirtualKey.Number9 ? new(PanelKey.Digit, e.Key - VirtualKey.Number1 + 1) :
@@ -571,6 +572,15 @@ public sealed partial class ClipboardView : UserControl, IPanelView, IClipRowAct
 
     internal static IReadOnlyList<PanelKeyBinding> KeyBindings(ClipboardSettings c) =>
         [.. KeyMap.Select(m => (m.Key, Hotkey: c.KeyFor(m.Action))).Where(x => x.Hotkey is not null).Select(x => new PanelKeyBinding(x.Key, x.Hotkey!.Modifiers, x.Hotkey.VirtualKey))];
+
+    // 普通输入和退格无需为每次按键构造整张快捷键列表。
+    static PanelKey? MatchBinding(ClipboardSettings settings, KeyModifiers modifiers, ushort key)
+    {
+        foreach (var (action, binding) in KeyMap)
+            if (settings.KeyFor(action) is { } hotkey && hotkey.Modifiers == modifiers && hotkey.VirtualKey == key)
+                return binding;
+        return null;
+    }
 
     /// <summary>操作列表、按键提示里写的组合键文字（跟着设置变）；没设时空串。</summary>
     internal static string KeyText(string action) => Settings_.KeyFor(action) is { } h ? Controls.HotkeyBox.Text(h) : "";

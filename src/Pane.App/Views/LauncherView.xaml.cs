@@ -209,7 +209,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         if (aliasItem is not null) { aliasItem = null; SetAttachment(attachment, animate: false); }   // 上次没保存的别名编辑作废
         menuItem = null;   // 每次呼出都从结果列表开始
         drawn = null;
-        lastEdit = 0;
+        lastEdit = null;
         foldOverride.Clear();   // 板块折叠只在这次打开期间有效（PANE-23）
         // 附件：交过来的优先；否则复制后几秒内呼出（设置里定，0 = 关），带入刚复制的内容（不清空系统剪贴板）
         var attach = pendingAttachment;
@@ -499,7 +499,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
 
     // ---------------- 搜索与渲染 ----------------
 
-    long lastEdit;
+    long? lastEdit;
+    long slowRenderUntil;
     DispatcherQueueTimerHolder? editTimer;
     string? delayedEdit;
     (bool Tab, bool Ctrl, bool Shift)? submitAfterEdit;
@@ -539,11 +540,13 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         if (aiMode) ExitAi(); // 卡片打开时继续打字 = 回到列表重新搜
         menuItem = null;      // 操作列表里打字 = 回到列表接着搜
         navigating = false;   // 打字 = 左右键回到移动光标（issue 50）
-        // 首键和普通速度输入立即搜。连续退格或快速打字只处理停下来的那一版。
+        // 低配或近期重建列表超过一帧时，给下一次编辑留出时间。
+        // 删除到空和附件筛选也要合并，否则快速重输时仍会同步布局整个首页。
         long now = Environment.TickCount64;
-        bool rapid = lastEdit != 0 && now - lastEdit < 80;
+        bool slow = Environment.ProcessorCount <= 4 || now < slowRenderUntil;
+        bool rapid = lastEdit is long previousEdit && now - previousEdit < (slow ? 180 : 100);
         lastEdit = now;
-        if (rapid && attachment is null && Input.Text.Length > 0)
+        if (rapid || slow)
         {
             // 连续输入复用一个定时器，避免每次退格都创建再取消 Task.Delay 和一组搜索任务。
             if (pending is { } previous) _ = previous.CancelAsync();
@@ -551,8 +554,9 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
             submitAfterEdit = null;
             waitingForEdit = true;
             delayedEdit = Input.Text;
-            editTimer ??= new DispatcherQueueTimerHolder(DispatcherQueue, TimeSpan.FromMilliseconds(55), FlushEdit);
-            editTimer.Restart();
+            var delay = TimeSpan.FromMilliseconds(slow ? 120 : 80);
+            editTimer ??= new DispatcherQueueTimerHolder(DispatcherQueue, delay, FlushEdit);
+            editTimer.Restart(delay);
             return;
         }
         _ = Refresh(Input.Text, edit: true);
@@ -631,7 +635,12 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
             if (!renderAttachmentMode && menuItem is null && drawn is { } shown && drawnQuery == renderQuery && SameResult(shown, render))
                 lastResult = render;
             else
+            {
+                long started = System.Diagnostics.Stopwatch.GetTimestamp();
                 Render(render, renderQuery, renderAttachmentMode, renderKeepSelection);
+                if (System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds > 16)
+                    slowRenderUntil = Environment.TickCount64 + 3000;
+            }
             // 快速按下 Enter 时，本地应用已经可选，无需再等 Everything。
             // 其他类型仍等最终结果，避免用未完成的文件搜索选择错误条目。
             if (queuedPartial && submitAfterEdit != null &&
@@ -2174,6 +2183,12 @@ sealed class DispatcherQueueTimerHolder : IDisposable
         timer.Tick += handler;
     }
     public void Restart() { timer.Stop(); timer.Start(); }
+    public void Restart(TimeSpan interval)
+    {
+        timer.Stop();
+        if (timer.Interval != interval) timer.Interval = interval;
+        timer.Start();
+    }
     public void Stop() => timer.Stop();
     public void Dispose() { timer.Stop(); timer.Tick -= handler; }
 }

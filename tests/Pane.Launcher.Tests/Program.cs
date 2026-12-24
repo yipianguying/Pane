@@ -20,6 +20,7 @@ static partial class Program
     {
         if(args.Contains("--scoop-cursor")){await ScoopCursorTests();return;}
         if(args.Contains("--edit-burst")){await EditBurstTests();return;}
+        if(args.Contains("--terminal-colors")){TerminalColorTests();return;}
         if(args.Contains("--196")){await AppLibrary196Tests();return;}
         if(args.Contains("--180")){await SwitchWindow180Tests();return;}
         if(args.Contains("--148")){await SuperPanel148Tests();return;}
@@ -66,6 +67,7 @@ static partial class Program
         foreach(var name in new[]{"卸載程式", "產品幫助", "產品說明"}) Check(WindowsAppCatalog.IsAuxiliaryName(name), "繁体辅助程序过滤:"+name);
         Check(!WindowsAppCatalog.IsAuxiliaryName("正常應用程式"), "繁体普通程序保留");
         ApplicationNameTests();
+        TerminalColorTests();
         await ScoopCursorTests();
         CalculatorBehaviorTests();
         string directory=TestResults.NewDirectory();Directory.CreateDirectory(directory);
@@ -133,6 +135,29 @@ static partial class Program
         await AppLibrary196Tests();
         Console.WriteLine($"PASS launcher assertions={checks};realExecutions=0;clipboardWrites=0;browserLaunches=0");
     }
+    static void TerminalColorTests()
+    {
+        const string key = "NO_COLOR";
+        string? original = Environment.GetEnvironmentVariable(key);
+        bool persistent = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(key, EnvironmentVariableTarget.User)) ||
+                          !string.IsNullOrEmpty(Environment.GetEnvironmentVariable(key, EnvironmentVariableTarget.Machine));
+        try
+        {
+            Environment.SetEnvironmentVariable(key, "1");
+            Pane.Hosting.StartupDirectory.RestoreTerminalColors();
+            Check(Environment.GetEnvironmentVariable(key) == (persistent ? "1" : null), "终端颜色保留持久偏好");
+            var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                "/d /c if defined NO_COLOR exit /b 1") { UseShellExecute = false, CreateNoWindow = true };
+            using var child = Process.Start(start)!;
+            Check(child.WaitForExit(5000) && child.ExitCode == (persistent ? 1 : 0), "终端子进程继承颜色设置");
+            Environment.SetEnvironmentVariable(key, null);
+            Pane.Hosting.StartupDirectory.RestoreTerminalColors();
+            Check(Environment.GetEnvironmentVariable(key) == null, "不引入新的禁色变量");
+            Console.WriteLine($"PASS terminal colors persistent={persistent} childExit={child.ExitCode}");
+        }
+        finally { Environment.SetEnvironmentVariable(key, original); }
+    }
+
     static async Task EditBurstTests()
     {
         var store = new SettingsStore(TestResults.NewDirectory("edit-"), Defaults());

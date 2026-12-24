@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup><ProjectReference Include="../../src/Pane.Gestures/Pane.Gestures.csproj" /></ItemGroup>
+  <ItemGroup><Compile Include="../../src/Pane.App/Hosting/StartupDirectory.cs" Link="StartupDirectory.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../src/Pane.App/Hosting/RuntimeMode.cs" Link="RuntimeMode.cs" /><Compile Include="../../src/Pane.App/Hosting/ShellHotkeyBindings.cs" Link="ShellHotkeyBindings.cs" /></ItemGroup>
   <PropertyGroup>
     <HiddenDesktopSource>../../experiments/027-idle/HiddenDesktop.cs</HiddenDesktopSource>
