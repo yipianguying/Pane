@@ -561,7 +561,7 @@
   <data name="Files_ReadSelection" xml:space="preserve"><value>读取选中的文件</value></data>
   <data name="Files_SearchError" xml:space="preserve"><value>搜索失败：{0}</value></data>
   <data name="Files_SearchHint" xml:space="preserve"><value>输入文件名的一部分开始搜索
-由 Everything 提供，结果是实时的</value></data>
+支持多个关键词和通配符</value></data>
   <data name="Files_SearchPlaceholder" xml:space="preserve"><value>搜索文件和文件夹</value></data>
   <data name="Files_SearchUnavailable" xml:space="preserve"><value>文件搜索暂不可用</value></data>
   <data name="Files_SortModified" xml:space="preserve"><value>按修改时间</value></data>
@@ -1469,7 +1469,7 @@
   <data name="Settings_Launcher_KeywordInvalid" xml:space="preserve"><value>关键字不能以 &gt; 开头（&gt; 开头是终端命令）</value></data>
   <data name="Settings_Launcher_KeywordDuplicate" xml:space="preserve"><value>「{0}」已被占用</value></data>
   <data name="Settings_Launcher_FileSearch" xml:space="preserve"><value>文件搜索</value></data>
-  <data name="Settings_Launcher_FileSearchDescription" xml:space="preserve"><value>文件名搜索依赖 Everything；Pane 不自建全盘索引。启动器中显示的数量可在上方「外观」中调整，其余结果在文件窗口中查看</value></data>
+  <data name="Settings_Launcher_FileSearchDescription" xml:space="preserve"><value>当前使用 Everything，内置索引已停用。启动器中显示的数量可在上方「外观」中调整，其余结果在文件窗口中查看</value></data>
   <data name="Settings_Launcher_HideOnBlur" xml:space="preserve"><value>失去焦点时收起</value></data>
   <data name="Settings_Launcher_HideOnBlurDescription" xml:space="preserve"><value>切换到其他窗口时自动收起</value></data>
   <data name="Settings_Launcher_ArrowKeysMoveCaret" xml:space="preserve"><value>打字时左右键移动光标</value></data>
@@ -2355,7 +2355,7 @@
   <data name="Settings_Launcher_SectionAppsDescription" xml:space="preserve"><value>应用和命令，常用的排在前面</value></data>
   <data name="Settings_Launcher_SectionSettingsDescription" xml:space="preserve"><value>Windows 设置和控制面板中的项目</value></data>
   <data name="Settings_Launcher_SectionActionsDescription" xml:space="preserve"><value>翻译、问 AI、网页搜索等；折叠时 Alt+数字仍可直接使用</value></data>
-  <data name="Settings_Launcher_SectionFilesDescription" xml:space="preserve"><value>常用文件和 Everything 的搜索结果</value></data>
+  <data name="Settings_Launcher_SectionFilesDescription" xml:space="preserve"><value>常用文件和文件名搜索结果</value></data>
   <data name="Settings_Launcher_SectionNotesDescription" xml:space="preserve"><value>匹配的备忘录</value></data>
   <data name="Clipboard_PinToScreen" xml:space="preserve"><value>贴到屏幕</value></data>
   <data name="Clipboard_NextFilter" xml:space="preserve"><value>下一个筛选</value></data>
@@ -3321,4 +3321,14 @@
   <data name="Agent_Param_Timeout" xml:space="preserve"><value>等待用户确认的最长秒数，5～600，默认 90；仅用到设为「用前确认」的密钥时生效</value></data>
   <data name="Agent_Param_SecretTestTimeout" xml:space="preserve"><value>请求超时秒数，默认 15</value></data>
   <data name="Agent_Param_SecretRemoveName" xml:space="preserve"><value>待删除的密钥名称</value></data>
+  <data name="Index_Failed" xml:space="preserve"><value>索引更新失败，已扫描 {0:N0} 项</value></data>
+  <data name="Index_Building" xml:space="preserve"><value>正在建立索引，已扫描 {0:N0} 项</value></data>
+  <data name="Index_Ready" xml:space="preserve"><value>已索引 {0:N0} 项</value></data>
+  <data name="Index_Partial" xml:space="preserve"><value>已扫描 {0:N0} 项，部分目录等待补扫</value></data>
+  <data name="Index_ReadError" xml:space="preserve"><value>无法读取文件索引或目录，请稍后重试</value></data>
+  <data name="Index_Title" xml:space="preserve"><value>本地文件名索引</value></data>
+  <data name="Index_Rebuild" xml:space="preserve"><value>重新建库</value></data>
+  <data name="Index_Description" xml:space="preserve"><value>后台扫描本地固定盘，只记录名称、路径、大小和修改时间。首次建库期间结果可能不完整。</value></data>
+  <data name="Index_Mode" xml:space="preserve"><value>使用 Everything（重启生效）</value></data>
+  <data name="Index_ModeHint" xml:space="preserve"><value>兼容 Everything 高级搜索语法。启用后停止内置索引，需单独运行 Everything。</value></data>
 </root>

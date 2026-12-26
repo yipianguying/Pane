@@ -18,6 +18,8 @@ static partial class Program
     }
     static async Task Run(string[] args)
     {
+        if(args is ["--benchmark-local-index",var cache]){await IndexBenchmark(cache);return;}
+        if(args.Contains("--local-index")){await LocalIndexTests();return;}
         if(args.Contains("--scoop-cursor")){await ScoopCursorTests();return;}
         if(args.Contains("--edit-burst")){await EditBurstTests();return;}
         if(args.Contains("--terminal-colors")){TerminalColorTests();return;}
@@ -125,6 +127,7 @@ static partial class Program
         timings.Sort();Console.WriteLine($"search apps=1000 samples=100 medianMs={timings[50]:F4} maxMs={timings[^1]:F4}");Check(timings[^1]<=15,"1000 app latency");
         Console.WriteLine($"PASS original launcher assertions={checks}");
         await EditBurstTests();
+        await LocalIndexTests();
         await SourceTests();await IndexTests();await IconTests();await ActionTests();await Deduplication053Tests();await Deduplication063Tests();await Portable057Tests();await Remember076Tests();
         await Aliases078Tests();
         await Recent090Tests();

@@ -150,7 +150,7 @@ public sealed partial class App : Application
         WakeFrames();
         if(command.StartsWith("tray-menu ",StringComparison.Ordinal)){ShowTrayMenu(command[10..]);return;}/* 设计：托盘菜单 */
         if(command=="show-launcher"&&FocusDialogBar())return;   /* 对话框在前台：启动器热键改为聚焦对话框搜索框（2026-11-23） */
-        if(command=="show-launcher"&&!demo){launcherSearch?.RefreshIndex();_ = FileSearchStatus.RefreshAsync(cancellation.Token);}
+        if(command=="show-launcher"&&!demo){launcherSearch?.RefreshIndex();if(FileSearchStatus is Pane.Services.Launcher.EverythingSearch external)_ = external.RefreshAsync(cancellation.Token);}
         if(command=="pause-gestures"){if(gestureService!=null)gestureService.SetPaused(!gestureService.IsPaused);return;}
         if(command=="exit"){Shutdown();return;}
         if(command=="hide"){foreach(var p in panels.Values)p.Hide();settings?.Hide();HideSecondaries();gestures?.HideAll();return;}
@@ -235,6 +235,7 @@ public sealed partial class App : Application
         foreach(var pin in pins.ToArray()) Clean(pin.Close);
         Clean(()=>screenshot?.Dispose());
         Clean(()=>timer?.Stop());cancellation.Cancel();
+        Clean(()=>localIndex?.Dispose());
         Clean(()=>trailListener?.GetAwaiter().GetResult());
         Clean(()=>releaseProbe?.GetAwaiter().GetResult());Clean(()=>listener?.GetAwaiter().GetResult());
         Clean(()=>selectionCancellation?.Cancel());Clean(()=>gestureService?.DisposeAsync().AsTask().GetAwaiter().GetResult());

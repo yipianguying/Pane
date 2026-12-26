@@ -88,7 +88,7 @@ Press `Tab` in the launcher to open three windows that stay open when they lose 
   <img src="docs/images/feat-files-light.jpg" alt="File window: categories on the left, results in the middle, preview on the right" width="100%">
 </picture></p>
 
-- **Files**: file search powered by [Everything](https://www.voidtools.com/), sorted by relevance or date, with categories, preview and drag-out
+- **Files**: built-in, disk-backed file name search on local fixed drives, sorted by relevance or date, with categories, preview and drag-out
 - **Translation**: translates as you type — Chinese into English, anything else into your chosen language (services: see [Translation](#translation))
 - **AI chat**: multi-turn conversation with model switching; nothing is kept after closing
 
@@ -275,7 +275,7 @@ To turn it on: sign in at **Settings → Account**, then enable **Settings → D
 
 **Optional dependencies**
 
-- File search needs [Everything](https://www.voidtools.com/) 1.4 or later running
+- File search works independently. To use Everything syntax, enable Everything under Launcher → File search and restart Pane.
 - The default UI font is [MiSans](https://hyperos.mi.com/font): the official installer and portable build bundle a common-character subset, so Simplified Chinese systems without MiSans display it directly; a full MiSans VF installed on your PC takes precedence. Any installed font can be chosen in **Settings → General → Font**; builds from source use system fonts
 - AI needs a Pane Cloud membership, your own API key or a ChatGPT account; online translation needs a key from the chosen provider
 

@@ -139,24 +139,26 @@ public sealed partial class SettingsView
         // 演示模式没有真实服务（FileSearchStatus 为 null），状态用假数据
         var fs = app.FileSearchStatus;
         // 状态对象要检测过一次才准（默认是「没有运行」）：每次打开设置窗口、第一次进这个分区时检测一次，结果通过 Changed 刷新
-        if (fs != null && !everythingChecked) { everythingChecked = true; _ = fs.RefreshAsync(CancellationToken.None); }
+        var index = fs as Pane.Services.Launcher.LocalFileIndex;
+        if (fs != null && index == null && !everythingChecked) { everythingChecked = true; _ = fs.RefreshAsync(CancellationToken.None); }
         bool ready = fs == null ? SettingsSample.EverythingRunning : fs.State == FileSearchState.Ready;
-        string status = fs == null ? (ready ? Strings.Settings_Everything_ConnectedLegacy : Strings.Settings_Everything_NotRunning)
+        string status = index != null ? index.Version : fs == null ? (ready ? Strings.Settings_Everything_ConnectedLegacy : Strings.Settings_Everything_NotRunning)
             : fs.State switch
             {
                 FileSearchState.Ready => string.Format(Strings.Settings_Everything_Connected, (object?)(fs.Version)),
                 FileSearchState.Unsupported => Strings.Settings_Everything_Unavailable,
                 _ => Strings.Settings_Everything_FilesUnavailable,
             };
-        var check = Button(Strings.Settings_Everything_Refresh, "refresh", async () =>
+        var check = Button(index != null ? Strings.Index_Rebuild : Strings.Settings_Everything_Refresh, "refresh", async () =>
         {
             if (fs == null) { SettingsSample.EverythingRunning = !SettingsSample.EverythingRunning; Render(); return; }
             try { await fs.RefreshAsync(CancellationToken.None); } catch (OperationCanceledException) { }
             Render();
         });
+        Enable(check, index?.Scanning != true);
         Group(Strings.Settings_Launcher_FileSearch,
-            // 2026-10-29 起启动器固定列前 3 个文件，其余在文件窗口里看，「每次显示的文件结果」一行去掉
-            Row("Everything", Strings.Settings_Launcher_FileSearchDescription, Status(ready, status), check));
+            Row(index != null ? Strings.Index_Title : "Everything", index != null ? Strings.Index_Description : Strings.Settings_Launcher_FileSearchDescription, Status(ready, status), check),
+            Row(Strings.Index_Mode, Strings.Index_ModeHint, Switch(l.UseEverything, v => SaveLauncher(x => x with { UseEverything = v }))));
         RenderActionRow(l);
 
         // 关键字直达（052，issue 11 / 12）：「关键字 空格 内容」直接翻译、问 AI、进文件窗口；AI 关着时只列搜文件

@@ -9,13 +9,27 @@ namespace Pane;
 public sealed partial class App
 {
     bool launcherUsesIndex, libraryUsesIndex;
-    EverythingSearch? sharedFiles;
+    ILauncherFiles? sharedFiles;
+    LocalFileIndex? localIndex;
+    bool? externalSearch;
+    LocalFileIndex? LocalIndex()
+    {
+        if (demo || (externalSearch ??= Store.Current.Launcher.UseEverything)) return null;
+        if (localIndex != null) return localIndex;
+        // 优先使用本机用户缓存；系统用户目录位于 C 盘时跟随非系统盘上的便携安装。
+        string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (root.StartsWith(@"C:\",StringComparison.OrdinalIgnoreCase) &&
+            !Store.DirectoryPath.StartsWith(@"C:\",StringComparison.OrdinalIgnoreCase))
+            root = Store.DirectoryPath;
+        var scope = Pane.Settings.WindowsMachine.Key(Environment.MachineName + "/" + Environment.UserDomainName + "/" + Environment.UserName)[..16];
+        return localIndex = new(Path.Combine(root,"Pane","file-index",scope), () => launcherSearch?.SearchMemory);
+    }
     AppLibraryService? library;
     public IAppLibrary? AppLibrary => library;
 
     void EnsureSearch()
     {
-        sharedFiles ??= new(memory: () => launcherSearch?.SearchMemory);
+        sharedFiles ??= (ILauncherFiles?)LocalIndex() ?? new EverythingSearch(memory: () => launcherSearch?.SearchMemory);
         if (demo || launcherSearch != null) return;
         launcherSearch = new(Store, new ProcessLauncherIndex(Store.DirectoryPath), sharedFiles,
             new WindowsLauncherExecutor(c => queue.TryEnqueue(() => Command(c))), openTargets: OpenTargets,

@@ -220,6 +220,7 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
 
     void OnTextChanged(object sender, TextChangedEventArgs e)
     {
+        if (pending is { } previous) _ = previous.CancelAsync();
         HideDelete();
         debounce.Restart();
         if ((Input.Text.Length == 0) != hintsForEmpty) FillHints();

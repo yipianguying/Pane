@@ -330,6 +330,7 @@ public sealed record LauncherSettings(Hotkey Hotkey, LauncherPosition? Position=
 {
     // 设计加（2026-11-09，issue 38）：呼出时先只出搜索栏，再向下展开首页内容；默认关。「未输入时显示」为「都不显示」时不起作用
     public bool ExpandOnOpen { get; init; }
+    public bool UseEverything { get; init; }
     // 设计加（2026-11-09，issue 39）：用关键字搜网页时记下搜过的词（见 IWebSearchHistory），默认开；旧设置文件没有这一项时为 true
     public bool RememberWebSearches { get; init; } = true;
     // 设计加（2026-11-25，issue 69 / 86，任务 121）：记住「输入什么、选了哪个」，同样的输入下次把选过的放进「最佳结果」（见 ISearchMemory），默认开；

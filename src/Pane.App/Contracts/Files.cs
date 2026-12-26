@@ -52,7 +52,7 @@ public interface IFileSearch
 {
     /// <summary>
     /// 关键词、分类、排序变化时 offset = 0 调用（界面已防抖）；滚到接近底部时用下一个 offset 再要一批（每批 50）。
-    /// 取消即放弃这次结果。空关键词返回空页。Everything 没运行抛 <see cref="FileSearchUnavailableException"/>。
+    /// 取消即放弃这次结果。空关键词返回空页。索引不可用时抛 <see cref="FileSearchUnavailableException"/>。
     /// </summary>
     Task<FilePage> SearchAsync(FileQuery query, int offset, int count, CancellationToken cancellationToken);
 
@@ -77,5 +77,5 @@ public interface IFileSearch
         => Task.FromResult(new FilePage([], 0, null));
 }
 
-/// <summary>Everything 没运行或版本不支持；Message 是给用户看的一句话。</summary>
+/// <summary>文件索引或搜索服务不可用；Message 是给用户看的一句话。</summary>
 public sealed class FileSearchUnavailableException(string message) : Exception(message);

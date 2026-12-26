@@ -160,13 +160,13 @@ public interface ILauncherAttachmentActions
     Task RunAsync(string actionId, ClipEntry attachment, CancellationToken cancellationToken);
 }
 
-/// <summary>文件搜索（Everything）的状态。设置页「启动器 → 文件搜索」显示它，「重新检测」调用 <see cref="Refresh"/>。</summary>
+/// <summary>文件搜索后端的状态。设置页「启动器 → 文件搜索」显示它，「重新检测」调用 <see cref="Refresh"/>。</summary>
 public enum FileSearchState { Ready, NotRunning, Unsupported }
 
 public interface IFileSearchStatus
 {
     FileSearchState State { get; }
-    /// <summary>Everything 的版本（如 "1.4.1.1026"）；没连上为 null。</summary>
+    /// <summary>本地索引状态或 Everything 版本号。</summary>
     string? Version { get; }
     /// <summary>状态变化。可能在后台线程触发，界面自己切回 UI 线程。</summary>
     event EventHandler? Changed;

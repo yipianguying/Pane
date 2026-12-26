@@ -8,14 +8,16 @@ internal sealed class DialogSearchService : IDialogSearch
 {
     readonly FolderJumpService? folders;
     readonly IEverythingIpc ipc;
+    readonly LocalFileIndex? local;
     readonly Func<SearchMemory?>? memory;
     FileDialogInfo? current;
     Task delivery = Task.CompletedTask;
     long generation;
 
-    internal DialogSearchService(IEverythingIpc ipc, FolderJumpService? folders = null, Func<SearchMemory?>? memory = null)
+    internal DialogSearchService(IEverythingIpc ipc, FolderJumpService? folders = null, Func<SearchMemory?>? memory = null, LocalFileIndex? local = null)
     {
         this.ipc = ipc;
+        this.local = local;
         this.memory = memory;
         this.folders = folders;
         if (folders != null) folders.DialogObserver = Update;
@@ -80,6 +82,12 @@ internal sealed class DialogSearchService : IDialogSearch
         ArgumentOutOfRangeException.ThrowIfNegative(maxFiles);
         if (string.IsNullOrWhiteSpace(text)) return new([],0);
         text = text.Trim();
+        if (local != null)
+        {
+            var query = new FileQuery(text,FileCategory.All,FileSort.Relevance,dialog?.Extensions,dialog?.FoldersOnly == true);
+            var result = await local.QueryAsync(query,0,maxFiles,cancellationToken,dialog:true).ConfigureAwait(false);
+            return new(result.Items,result.Total);
+        }
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         budget.CancelAfter(1000);
         var ids = memory?.Invoke()?.FileIds(text) ?? [];

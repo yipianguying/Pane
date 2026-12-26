@@ -188,7 +188,9 @@ internal sealed class CommandSource(ILauncherExecutor executor, Func<bool>? memo
 internal sealed class FileSource(ILauncherFiles files,ILauncherExecutor executor,Func<IFileSearch?>? recentFiles=null):LauncherSource(LauncherGroups.Files,3,"file:")
 {
     public override int Limit(SourceContext c)=>c.Settings.FileRows;
-    public override TimeSpan Timeout(SourceContext c)=>c.Query.Length == 0 ? base.Timeout(c) : TimeSpan.FromMilliseconds(150);
+    // 磁盘冷读可能超过 IPC 的时限。应用等本地结果先展示，下一次编辑会立即取消读盘。
+    public override TimeSpan Timeout(SourceContext c)=>c.Query.Length == 0 ? base.Timeout(c) :
+        TimeSpan.FromMilliseconds(files is LocalFileIndex ? 3000 : 150);
     public override async Task<IReadOnlyList<LauncherItem>> SearchAsync(SourceContext c,CancellationToken token){
         token.ThrowIfCancellationRequested();
         if(c.Query.Length == 0 && c.Settings.HomeRecentFiles && recentFiles?.Invoke() is {} service)

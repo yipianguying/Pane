@@ -291,7 +291,7 @@ public sealed partial class App
             var a = App; a.FileIcons=a.demo?new Pane.DesignData.FileIconsSample(a.Store.DirectoryPath):new Pane.Services.Icons.FileIcons(a.Store.DirectoryPath);
             a.launcherUsesIndex = true;
             a.EnsureSearch();
-            a.FileSearchStatus = a.sharedFiles!;
+            a.FileSearchStatus = (IFileSearchStatus)a.sharedFiles!;
             if (!a.demo)
             {
                 a.WebSuggestions = new Pane.Services.Launcher.WebSuggestions(() => a.Store.Current.Launcher.WebSuggestions);
@@ -305,7 +305,7 @@ public sealed partial class App
             }
             if(a.demo)a.WebSearchHistory=new Pane.DesignData.WebSearchHistorySample(()=>a.Store.Current.Launcher.RememberWebSearches);
             a.EngineIcons=new Pane.Services.Launcher.EngineIcons(a.Store.DirectoryPath,!a.demo);
-            a.Files = a.demo ? new Pane.DesignData.FileSearchSample() : new Pane.Services.Launcher.FileSearch(new Pane.Services.Launcher.EverythingIpc(), new Pane.Services.Launcher.WindowsLauncherExecutor(c => a.queue.TryEnqueue(() => a.Command(c))), a.launcherSearch!.OpenFileAsync, () => a.launcherSearch?.SearchMemory);
+            a.Files = a.demo ? new Pane.DesignData.FileSearchSample() : new Pane.Services.Launcher.FileSearch(new Pane.Services.Launcher.EverythingIpc(), new Pane.Services.Launcher.WindowsLauncherExecutor(c => a.queue.TryEnqueue(() => a.Command(c))), a.launcherSearch!.OpenFileAsync, () => a.launcherSearch?.SearchMemory, local: a.localIndex);
             var view = new LauncherView((ILauncherSearch?)a.launcherSearch ?? new Pane.DesignData.LauncherSampleSearch { PinnedApps = () => a.Store.Current.Launcher.PinnedApps }, a.Ai, a.secondaryActions!,
                 a.demo ? new Pane.DesignData.LauncherAttachmentActionsSample() : new Pane.Services.Clipboard.ClipboardAttachmentActions(a.launcherSearch!),
                 new Pane.Services.Clipboard.LauncherClipboardHistory(a.ClipboardHistory, a.Store));
@@ -433,7 +433,7 @@ public sealed partial class App
             if (!App.demo)
             {
                 var folders = new Pane.Services.FolderJumpService();
-                App.DialogSearch = new Pane.Services.DialogSearchService(new Pane.Services.Launcher.EverythingIpc(), folders, () => App.launcherSearch?.SearchMemory);
+                App.DialogSearch = new Pane.Services.DialogSearchService(new Pane.Services.Launcher.EverythingIpc(), folders, () => App.launcherSearch?.SearchMemory, App.LocalIndex());
                 App.FolderJump = folders;
                 App.AttachDialogSearch(App.DialogSearch);
             }

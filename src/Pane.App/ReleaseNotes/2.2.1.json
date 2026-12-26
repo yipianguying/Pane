@@ -1,0 +1,18 @@
+{
+  "version": "2.2.1",
+  "date": "2026-12-24",
+  "items": [
+    {
+      "kind": "fixed",
+      "text": "修复从 Pane 打开 WezTerm 等终端时，启动脚本临时设置的 NO_COLOR 导致 PowerShell 和 Nushell 丢失颜色的问题。保留 Windows 用户和系统环境中的禁色设置。"
+    },
+    {
+      "kind": "fixed",
+      "text": "减少低配电脑上启动器和剪贴板搜索框连续输入、退格和清空时的列表重绘。启动器按 Enter 或 Tab 时立即处理最新输入。"
+    },
+    {
+      "kind": "fixed",
+      "text": "文件对话框搜索改为异步取消旧查询，减少快速修改搜索词时的等待。"
+    }
+  ]
+}

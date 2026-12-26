@@ -41,7 +41,7 @@ public interface IDialogSearch
     /// dialog 是当前对话框：Extensions 不为 null 时文件只给这些扩展名，文件夹照常；FoldersOnly 时只给文件夹。
     /// Total 和文件窗口用同样条件（<see cref="FileQuery"/> 的 Extensions / FoldersOnly）搜「全部」分类的 Total 一致，界面写「查看全部 N 个」。
     /// 总耗时有上限（约 1 秒），超时返回已经拿到的部分（Total 取不到时给已有的条数）。
-    /// Everything 不可用抛 <see cref="FileSearchUnavailableException"/>。
+    /// 索引不可用时抛 <see cref="FileSearchUnavailableException"/>。
     /// </summary>
     Task<DialogSearchResult> SearchAsync(string text, FileDialogInfo? dialog, int maxFiles, CancellationToken cancellationToken);
 

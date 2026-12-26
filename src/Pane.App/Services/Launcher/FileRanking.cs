@@ -6,6 +6,8 @@ internal static class FileRanking
 {
     static readonly HashSet<string> clutter = new(StringComparer.OrdinalIgnoreCase)
         { "AppData", "Temp", "tmp", "node_modules", "__pycache__", "site-packages", "WinSxS", "System Volume Information" };
+    internal static bool IsClutter(ReadOnlySpan<char> part) =>
+        !part.IsEmpty && (part[0] is '.' or '$' || clutter.GetAlternateLookup<ReadOnlySpan<char>>().Contains(part));
     internal static bool Plain(string text) => text.IndexOfAny(['\\','/','*','?',':','"','|','<','>','!']) < 0;
 
     static (int Tier, int Index) Match(string name, string word)

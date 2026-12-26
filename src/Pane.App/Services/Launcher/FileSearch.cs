@@ -54,7 +54,7 @@ internal sealed class EverythingIpc:IEverythingIpc
         return await work.WaitAsync(token).ConfigureAwait(false);
     }
 }
-internal sealed class FileSearch(IEverythingIpc ipc,ILauncherExecutor executor,Func<string,CancellationToken,Task>? openFile=null, Func<SearchMemory?>? memory=null, RecentFiles? recentFiles=null):IFileSearch
+internal sealed class FileSearch(IEverythingIpc ipc,ILauncherExecutor executor,Func<string,CancellationToken,Task>? openFile=null, Func<SearchMemory?>? memory=null, RecentFiles? recentFiles=null, LocalFileIndex? local=null):IFileSearch
 {
     readonly RecentFiles recent = recentFiles ?? new();
     public Task<FilePage> RecentAsync(FileCategory category, int max, CancellationToken cancellationToken)
@@ -73,6 +73,8 @@ internal sealed class FileSearch(IEverythingIpc ipc,ILauncherExecutor executor,F
     };
     static readonly Dictionary<string,FileCategory> categories=Extensions.SelectMany(p=>p.Value.Split(' ').Select(e=>new KeyValuePair<string,FileCategory>("."+e,p.Key))).ToDictionary(StringComparer.OrdinalIgnoreCase);
     internal static FileCategory Category(string name,bool folder)=>folder?FileCategory.Folder:categories.GetValueOrDefault(Path.GetExtension(name),FileCategory.All);
+    internal static FileCategory Category(ReadOnlySpan<char> extension) =>
+        categories.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(extension, out var category) ? category : FileCategory.All;
     internal static string Filter(string text,FileCategory category)=>category switch{
         FileCategory.All=>text,
         FileCategory.Folder=>"<"+text+"> folder:",
@@ -168,6 +170,12 @@ internal sealed class FileSearch(IEverythingIpc ipc,ILauncherExecutor executor,F
         bool includeFolder=folder!=null&&offset==0&&count>0;
         int childOffset=folder==null?offset:Math.Max(0,offset-1);
         int childCount=includeFolder?count-1:count;
+        if (local != null)
+        {
+            var result = await local.QueryAsync(query with { Text = text },childOffset,childCount,cancellationToken,parent:folder?.Path).ConfigureAwait(false);
+            if (folder == null) return result;
+            return new(includeFolder ? [folder,..result.Items] : result.Items,result.Total+1,result.Counts,folder.Path);
+        }
         EverythingPage page;
         bool rank = folder == null && query.Sort == FileSort.Relevance && FileRanking.Plain(text);
         string Restricted(string q) => Restrict(q,query.Extensions,query.FoldersOnly);
