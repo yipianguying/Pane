@@ -74,12 +74,13 @@ public static class FileKinds
 public static class SystemIcons
 {
     static readonly Dictionary<string, Microsoft.UI.Xaml.Media.Imaging.BitmapImage> cache = new(StringComparer.OrdinalIgnoreCase);
+    internal static void ClearPictures() => cache.Clear();
     public static bool Enabled => ((App)Application.Current).Store.Current.Icons.SystemFileIcons;
     public static ImageSource? Load(string? png)
     {
         if (string.IsNullOrEmpty(png)) return null;
         if (cache.TryGetValue(png, out var hit)) return hit;
-        if (cache.Count > 500) cache.Clear();
+        if (cache.Count >= 192) cache.Clear();
         return cache[png] = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = 64, DecodePixelType = Microsoft.UI.Xaml.Media.Imaging.DecodePixelType.Physical, UriSource = new Uri(png) };
     }
 }

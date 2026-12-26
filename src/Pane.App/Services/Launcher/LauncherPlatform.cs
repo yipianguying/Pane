@@ -114,11 +114,18 @@ internal sealed class WindowsAppCatalog(string directory,IReadOnlyList<IIconProc
             token.ThrowIfCancellationRequested();var app=group.Rows[0];bool packaged=app.Id.Contains('!');
             foreach(var old in group.MergedIds)aliases[old]=group.StableId;
             var packagePath=new StringBuilder(32768);if(packaged)LauncherNative.PaneLauncherPackagePath(app.Id,packagePath,packagePath.Capacity);
-            var fingerprint=IconCache.Fingerprint("resource-v2:"+AppDeduplication.Key(app)+":"+app.IconIndex,app.Target,app.Parsing,app.IconResource,packagePath.Length>0?Path.Combine(packagePath.ToString(),"AppxManifest.xml"):"");
+            var fingerprint=IconCache.Fingerprint("resource-v3:"+AppDeduplication.Key(app)+":"+app.IconIndex,app.Target,app.Parsing,app.IconResource,packagePath.Length>0?Path.Combine(packagePath.ToString(),"AppxManifest.xml"):"");
             string key=fingerprint.Key;if(!fingerprint.HasMetadata){unresolvedMetadata++;key+="-"+Guid.NewGuid().ToString("N");}
             int width=0,height=0;bool direct=false;
             string? image=IconCache.GetOrCreate(cache,key,output=>{
                 int result=LauncherNative.PaneLauncherResourceIcon(app.IconResource,app.IconIndex,output,out width,out height);direct=result==1;
+                // 自定义图标移走后，外壳可能仍返回成功的白纸图标，先尝试程序自身的资源。
+                if(!direct&&!packaged&&Path.IsPathFullyQualified(app.Target)&&app.Target.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)
+                    &&(app.IconIndex!=0||!string.Equals(app.IconResource,app.Target,StringComparison.OrdinalIgnoreCase))){
+                    File.Delete(output);
+                    result=LauncherNative.PaneLauncherResourceIcon(app.Target,0,output,out width,out height);
+                    direct=result==1;
+                }
                 if(!direct){File.Delete(output);result=LauncherNative.PaneLauncherIcon(app.Parsing,output);}
                 if(result==1)File.WriteAllText(Path.Combine(cache,key+".png.source"),$"{width},{height},{direct}");return result;
             },out int iconResult);

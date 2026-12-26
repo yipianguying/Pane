@@ -122,7 +122,31 @@ public sealed partial class App : Application
     // 显示、动画和诊断控制仍逐帧推进；完全收起后等事件重新叫醒。
     bool VisualFrames=>panels.Values.Any(p=>p.Active)||(settings?.Active??false)||secondaries.Values.Any(p=>p.Active)||(gestures?.Active??false)||CapturePanelsActive;
     bool NeedsFrames=>!closing&&(!ready||controlsEnabled||pendingAck!=null||cycleIndex>=0||VisualFrames);
-    void WatchFrames(GlassPanel panel)=>panel.TickRequested+=WakeFrames;
+    Microsoft.UI.Dispatching.DispatcherQueueTimer? idleCleanup;
+    void WatchFrames(GlassPanel panel)
+    {
+        panel.TickRequested+=WakeFrames;
+        if(panel.View is LauncherView or FilesView or AppLibraryView)
+            panel.Hidden+=(_,_)=>ScheduleIdleCleanup();
+    }
+    void ScheduleIdleCleanup()
+    {
+        if(closing)return;
+        if(idleCleanup==null){
+            idleCleanup=queue.CreateTimer();
+            idleCleanup.Interval=TimeSpan.FromSeconds(15);
+            idleCleanup.IsRepeating=false;
+            idleCleanup.Tick+=(_,_)=>{
+                if(closing||settings?.Shown==true||panels.Values.Any(p=>p.Shown)||secondaries.Values.Any(p=>p.Shown))return;
+                Views.Launcher.LauncherRow.ClearPictures();
+                Views.Files.SystemIcons.ClearPictures();
+                // 让已脱离视图的行及其原生位图在空闲时释放，避免阻塞界面等待终结器。
+                GC.Collect(2,GCCollectionMode.Forced,blocking:false);
+            };
+        }
+        idleCleanup.Stop();
+        idleCleanup.Start();
+    }
     void WakeFrames(){if(!queue.HasThreadAccess){queue.TryEnqueue(WakeFrames);return;}if(!closing&&timer is {IsRunning:false})timer.Start();}
     void Command(string command)=>Command(command,null);
     // 测试宿主可注入前台句柄；产品入口始终读取系统前台窗口。
@@ -180,7 +204,7 @@ public sealed partial class App : Application
         if(controlsEnabled&&Take("exit",out _)){Shutdown();return;}
         DrainTrail();
         foreach(var panel in panels.Values)panel.Tick();settings?.Tick();TickSecondaries();gestures?.Tick();TickCapturePanels();
-        if(!ready&&panels.Values.All(p=>p.Prepared)&&(gestures?.Panel.Prepared??true)&&wallpaperReady&&(clipboardService?.Ready.IsCompletedSuccessfully??true)){ready=true;if(!demo&&Environment.GetEnvironmentVariable("PANE_VERIFY")!="1"&&Environment.GetEnvironmentVariable("PANE_OBSERVE")!="1"&&LaunchArguments.Parse(Environment.GetCommandLineArgs().Skip(1).ToArray())==LaunchCommand.Show)Command("show-launcher");_ = NotifyPreviousCrashAsync();ShowImportResult();if(controlsEnabled)File.WriteAllText(output+".ready",$"pid={Environment.ProcessId};panels={panels.Count};prepared=1;demo={(demo?1:0)};hotkeys={shell?.RegisteredCount??0};tray={(shell?.TrayCreated==true?1:0)};theme={(Glass.Dark?"Dark":"Light")}\n"+(shell==null?"":string.Join("\n",shell.Diagnostics))+"\n"+ModuleDiagnostics());}
+        if(!ready&&panels.Values.All(p=>p.Prepared)&&(gestures?.Panel.Prepared??true)&&wallpaperReady&&(clipboardService?.Ready.IsCompletedSuccessfully??true)){ready=true;ScheduleIdleCleanup();if(!demo&&Environment.GetEnvironmentVariable("PANE_VERIFY")!="1"&&Environment.GetEnvironmentVariable("PANE_OBSERVE")!="1"&&LaunchArguments.Parse(Environment.GetCommandLineArgs().Skip(1).ToArray())==LaunchCommand.Show)Command("show-launcher");_ = NotifyPreviousCrashAsync();ShowImportResult();if(controlsEnabled)File.WriteAllText(output+".ready",$"pid={Environment.ProcessId};panels={panels.Count};prepared=1;demo={(demo?1:0)};hotkeys={shell?.RegisteredCount??0};tray={(shell?.TrayCreated==true?1:0)};theme={(Glass.Dark?"Dark":"Light")}\n"+(shell==null?"":string.Join("\n",shell.Diagnostics))+"\n"+ModuleDiagnostics());}
         if(ready && demo && controlsEnabled && Take("screenshot-test",out _)) _=RunScreenshotProbe();
         if(ready)DesignOpen();
         if(!ready||!controlsEnabled)return;

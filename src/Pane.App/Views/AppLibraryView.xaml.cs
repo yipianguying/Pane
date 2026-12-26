@@ -648,13 +648,13 @@ public sealed partial class AppLibraryView : UserControl, IPanelView
         return Windows.UI.Color.FromArgb(255, (byte)(v >> 16), (byte)(v >> 8), (byte)v);
     }
 
-    // 同一个图标只解码一次，按 2 倍显示尺寸（52 DIP）解码；收起面板就清掉
+    // 同一个图标只解码一次，按实际显示尺寸（52 DIP）解码；收起面板就清掉
     static readonly Dictionary<string, BitmapImage> pictures = new(StringComparer.OrdinalIgnoreCase);
     static ImageSource? Picture(string? path)
     {
         if (string.IsNullOrEmpty(path) || !File.Exists(path)) return null;
         if (pictures.TryGetValue(path, out var cached)) return cached;
-        var image = new BitmapImage { DecodePixelWidth = 104, DecodePixelType = DecodePixelType.Logical };
+        var image = new BitmapImage { DecodePixelWidth = 52, DecodePixelType = DecodePixelType.Logical };
         image.ImageOpened += (_, _) => imageRevision++;
         image.UriSource = new Uri(path);
         return pictures[path] = image;
