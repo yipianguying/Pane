@@ -37,6 +37,8 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
     readonly Microsoft.UI.Dispatching.DispatcherQueueTimer debounce;
 
     public const double CollapsedHeight = 40, ListMax = 312, FootHeight = 33;
+    const double MinimumListHeight = 56;
+    public const double MinimumExpandedHeight = CollapsedHeight + 1 + MinimumListHeight + FootHeight;
 
     public DialogSearchView()
     {
@@ -130,9 +132,9 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
         get
         {
             if (!Expanded) return CollapsedHeight;
-            double list = Math.Clamp(Room - CollapsedHeight - FootHeight - 1, 56, ListMax);
+            double list = Math.Clamp(Room - CollapsedHeight - FootHeight - 1, MinimumListHeight, ListMax);
             Rows.Measure(new Size(Math.Max(1, ActualWidth - 12), double.PositiveInfinity));
-            double content = Math.Max(56, Rows.DesiredSize.Height + 10);
+            double content = Math.Max(MinimumListHeight, Rows.DesiredSize.Height + 10);
             return CollapsedHeight + 1 + Math.Min(list, content) + FootHeight;
         }
     }
