@@ -129,6 +129,6 @@ internal sealed class DialogSearchService : IDialogSearch
         return new(items,groups.Any(g => g.Total < 0) ? items.Length : groups.Sum(g => g.Total));
     }
 
-    public Task NavigateAsync(nint dialog, string folder, string? fileName, bool confirm, CancellationToken cancellationToken) =>
-        folders != null && Current?.Dialog == dialog ? folders.NavigateAsync(dialog, folder, fileName, confirm, cancellationToken) : Task.CompletedTask;
+    public Task<bool> NavigateAsync(nint dialog, string folder, string? fileName, bool confirm, CancellationToken cancellationToken) =>
+        folders != null && Current?.Dialog == dialog ? folders.NavigateAsync(dialog, folder, fileName, confirm, cancellationToken) : Task.FromResult(false);
 }

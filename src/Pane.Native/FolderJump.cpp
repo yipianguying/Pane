@@ -143,32 +143,62 @@ bool FolderPicker(HWND dialog);
 // FOS_PICKFOLDERS 的「选择文件夹」可能直接提交。只操作地址栏，即使地址栏不可用也不点确定。
 bool BrowseFolder(HWND dialog,const wchar_t* path,const Navigation* navigation){
     auto cancelled=[&]{return navigation&&WaitForSingleObject(navigation->cancel,0)==WAIT_OBJECT_0;};
-    HWND edit=nullptr;
+    HWND band=nullptr;
     EnumChildWindows(dialog,[](HWND window,LPARAM data)->BOOL{
-        if(Class(window)!=L"Address Band Root")return TRUE;
-        auto bar=FindWindowExW(window,nullptr,L"msctls_progress32",nullptr);
-        if(!bar)return TRUE;
-        auto box=FindWindowExW(bar,nullptr,L"ComboBoxEx32",nullptr);
-        auto inner=box?FindWindowExW(box,nullptr,L"ComboBox",nullptr):nullptr;
-        *reinterpret_cast<HWND*>(data)=inner?FindWindowExW(inner,nullptr,L"Edit",nullptr):nullptr;
+        if(Class(window)!=L"Address Band Root"||!IsWindowVisible(window))return TRUE;
+        *reinterpret_cast<HWND*>(data)=window;
         return FALSE;
-    },reinterpret_cast<LPARAM>(&edit));
-    DWORD_PTR result=0;
-    if(!edit||cancelled())return false;
+    },reinterpret_cast<LPARAM>(&band));
+    if(!band||cancelled())return false;
+    // 激活后才创建或重建的地址编辑框也能找到。只在用户请求跳转期间查找。
+    auto address=[&]{
+        HWND edit=nullptr;
+        EnumChildWindows(band,[](HWND w,LPARAM data)->BOOL{
+            if(Class(w)!=L"Edit"||Class(GetParent(w))!=L"ComboBox")return TRUE;
+            *reinterpret_cast<HWND*>(data)=w;
+            return FALSE;
+        },reinterpret_cast<LPARAM>(&edit));
+        return edit;
+    };
     SetForegroundWindow(dialog);
-    if(!IsWindowVisible(edit)){
+    HWND edit=address();
+    for(int attempt=0;attempt<2&&!IsWindowVisible(edit);++attempt){
+        if(cancelled()||!IsChild(dialog,band)||!IsWindowEnabled(dialog))return false;
         if(!PostMessageW(dialog,WM_KEYDOWN,VK_F4,0x003e0001))return false;
         auto deadline=GetTickCount64()+500;
-        while(!IsWindowVisible(edit)&&!cancelled()&&GetTickCount64()<deadline)Sleep(10);
+        do{
+            Sleep(10);
+            if(cancelled()||!IsChild(dialog,band))return false;
+            edit=address();
+        }while(!IsWindowVisible(edit)&&GetTickCount64()<deadline);
     }
+    DWORD_PTR result=0;
     if(cancelled()||!IsChild(dialog,edit)||!IsWindowVisible(edit)||!Send(edit,EM_SETSEL,0,-1,result))return false;
     if(!Send(edit,EM_REPLACESEL,TRUE,reinterpret_cast<LPARAM>(path),result))return false;
     std::wstring written;
     if(!ReadFilename(edit,written)||written!=path||cancelled()||!IsWindowVisible(edit))return false;
-    if(!Send(edit,WM_KEYDOWN,VK_RETURN,0x001c0001,result))return false;
+    // 让系统选择器在自己的消息循环处理 Enter，避免同步发送绕过键盘预处理。
+    if(!PostMessageW(edit,WM_KEYDOWN,VK_RETURN,0x001c0001))return false;
+    std::wstring expected=Key(path);
+    if(expected.find(L'~')!=std::wstring::npos){
+        wchar_t full[32768]{};
+        DWORD count=GetLongPathNameW(path,full,32768);
+        if(count&&count<32768)expected=Key(full);
+    }
     auto deadline=GetTickCount64()+2000;
     while(IsWindow(dialog)&&!cancelled()&&GetTickCount64()<deadline){
-        if(!IsWindowVisible(edit)&&ViewReady(dialog))return true;
+        if(!IsChild(dialog,band))return false;
+        edit=address();
+        if(edit&&!IsWindowVisible(edit)&&ViewReady(dialog)){
+            // 地址栏收起也可能是失焦。面包屑显示真实路径时优先核对它，特殊目录用地址框。
+            auto parent=FindWindowExW(GetParent(GetParent(GetParent(edit))),nullptr,L"Breadcrumb Parent",nullptr);
+            auto toolbar=parent?FindWindowExW(parent,nullptr,L"ToolbarWindow32",nullptr):nullptr;
+            std::wstring location;
+            if(toolbar&&ReadFilename(toolbar,location)&&location.find(L": ")!=std::wstring::npos)
+                location.erase(0,location.find(L": ")+2);
+            if((location.empty()||PathIsRelativeW(location.c_str()))&&!ReadFilename(edit,location))return false;
+            if(Key(location)==expected&&!cancelled())return true;
+        }
         Sleep(20);
     }
     return false;

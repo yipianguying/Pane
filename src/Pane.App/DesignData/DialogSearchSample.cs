@@ -53,5 +53,5 @@ public sealed class DialogSearchSample(string mode) : IDialogSearch
         return Task.FromResult(new DialogSearchResult([.. folders.Take(8), .. files.Take(maxFiles)], hits.Count));
     }
 
-    public Task NavigateAsync(nint dialog, string folder, string? fileName, bool confirm, CancellationToken cancellationToken) => Task.CompletedTask;
+    public Task<bool> NavigateAsync(nint dialog, string folder, string? fileName, bool confirm, CancellationToken cancellationToken) => Task.FromResult(true);
 }

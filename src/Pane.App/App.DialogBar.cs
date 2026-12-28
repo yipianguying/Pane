@@ -62,13 +62,16 @@ public sealed partial class App
         view.Browse = async (folder, token) =>
         {
             if (dialogBarService is not { } service || dialogBarInfo is not { FoldersOnly: true } i) return false;
-            try { await service.NavigateAsync(i.Dialog, folder, null, false, token); }
+            bool entered;
+            try { entered = await service.NavigateAsync(i.Dialog, folder, null, false, token); }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { return false; }
             catch (Exception e) { ReportFailure(Strings.FolderJump_JumpAction, e); return false; }
             if (token.IsCancellationRequested || dialogBarInfo?.Dialog != i.Dialog || dialogBarPanel is not { Shown: true } panel) return false;
             // 用户已切走就不抢焦点。系统地址栏完成跳转后，把输入交还给搜索框。
             if (Native.GetForegroundWindow() == i.Dialog) panel.Refocus();
-            return Native.GetForegroundWindow() == panel.Input;
+            if (!entered && Native.GetForegroundWindow() == panel.Input)
+                ReportFailure(Strings.FolderJump_JumpAction, new IOException(Strings.DialogSearch_JumpFailed));
+            return entered && Native.GetForegroundWindow() == panel.Input;
         };
         view.Navigate += async (_, x) =>
         {

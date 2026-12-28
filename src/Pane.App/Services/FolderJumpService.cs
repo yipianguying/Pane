@@ -140,26 +140,27 @@ internal sealed class FolderJumpService : IFolderJump, IDisposable
     bool Active(long version) { lock (gate) return !disposed && settings.Enabled && generation == version; }
     public Task JumpAsync(nint dialog, string path, CancellationToken cancellationToken) =>
         JumpCore(dialog, path, cancellationToken, false, Interlocked.Read(ref generation));
-    internal Task NavigateAsync(nint dialog, string path, string? name, bool confirm, CancellationToken token) =>
+    internal Task<bool> NavigateAsync(nint dialog, string path, string? name, bool confirm, CancellationToken token) =>
         JumpCore(dialog, path, token, false, Interlocked.Read(ref generation), true, name, confirm);
-    async Task JumpCore(nint dialog, string path, CancellationToken cancellationToken, bool automatic, long version,
+    async Task<bool> JumpCore(nint dialog, string path, CancellationToken cancellationToken, bool automatic, long version,
         bool search = false, string? name = null, bool confirm = false)
     {
         await jumping.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            await Task.Run(() =>
+            return await Task.Run(() =>
             {
                 lock (gate)
                 {
-                    if (disposed || !settings.Enabled || generation != version || cancellationToken.IsCancellationRequested) return;
+                    if (disposed || !settings.Enabled || generation != version || cancellationToken.IsCancellationRequested) return false;
                     // 开始改文本以后必须完成恢复，取消不能把目标路径留在文件名框。
                     if (search)
                     {
-                        if (settings.SearchBar) PaneDialogNavigate(dialog, path, name, confirm ? 1 : 0, cancellationToken.WaitHandle.SafeWaitHandle);
+                        bool ok = settings.SearchBar && PaneDialogNavigate(dialog, path, name, confirm ? 1 : 0, cancellationToken.WaitHandle.SafeWaitHandle) != 0;
                         cancellationToken.ThrowIfCancellationRequested();
+                        return ok;
                     }
-                    else if (automatic) PaneFolderJumpAutoTo(service, dialog, path); else PaneFolderJumpTo(dialog, path);
+                    return (automatic ? PaneFolderJumpAutoTo(service, dialog, path) : PaneFolderJumpTo(dialog, path)) != 0;
                 }
             }, cancellationToken).ConfigureAwait(false);
         }

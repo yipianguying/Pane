@@ -2205,6 +2205,7 @@
   <data name="DialogSearch_Folders" xml:space="preserve"><value>文件夹</value></data>
   <data name="DialogSearch_Files" xml:space="preserve"><value>文件</value></data>
   <data name="DialogSearch_NoMatches" xml:space="preserve"><value>没有匹配的文件或文件夹</value></data>
+  <data name="DialogSearch_JumpFailed" xml:space="preserve"><value>未能确认系统窗口已进入目标文件夹，请检查路径后重试。</value></data>
   <data name="DialogSearch_Jump" xml:space="preserve"><value>跳转</value></data>
   <data name="DialogSearch_Enter" xml:space="preserve"><value>进入</value></data>
   <data name="DialogSearch_Parent" xml:space="preserve"><value>上一级</value></data>

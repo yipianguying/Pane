@@ -49,7 +49,7 @@ public interface IDialogSearch
     /// 让对话框跳到 folder，跳完把对话框设回前台。
     /// fileName 不为 null：跳完把文件名框写成它；为 null：文件名框保持原来的文字。
     /// confirm：写好文件名后确认（打开对话框里就是打开这个文件；另存为由对话框自己提示是否覆盖）。
-    /// 对话框已经关了就什么也不做。
+    /// 成功返回 true，跳转失败或对话框已关闭时返回 false。
     /// </summary>
-    Task NavigateAsync(nint dialog, string folder, string? fileName, bool confirm, CancellationToken cancellationToken);
+    Task<bool> NavigateAsync(nint dialog, string folder, string? fileName, bool confirm, CancellationToken cancellationToken);
 }

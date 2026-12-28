@@ -98,6 +98,11 @@ namespace Pane.Views
                 SetQuery("层");
                 for (int i = 0; i < 100 && displayedQuery != "层"; i++) await Task.Delay(20);
                 if (items.Count != 1 || items[0].Item.Name != "层一") throw new InvalidOperationException("Scoped search");
+                Browse = (_, _) => Task.FromResult(false);
+                await EnterDirectory(items[0].Item.Path);
+                if (directory != root.FullName || Input.Text != "层" || items.Count != 1 || browsing != null)
+                    throw new InvalidOperationException("Failed navigation changed the search context");
+                Browse = (_, _) => Task.FromResult(true);
                 await EnterDirectory(items[0].Item.Path);
                 for (int i = 0; i < 100 && displayedQuery != ""; i++) await Task.Delay(20);
                 if (items.Count != 1 || items[0].Item.Name != "层二" || queries != 2) throw new InvalidOperationException("Drill down");
