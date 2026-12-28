@@ -29,6 +29,7 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
     readonly SlidingHighlight highlight;
     readonly List<(Item Item, Grid Row)> items = [];
     int selected = -1;
+    Controls.RestingPointer pointer;   // 结果在静止的指针下面换了一批时不改选中
     CancellationTokenSource? search;
     bool composing;
     string? directory;
@@ -54,7 +55,7 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
         debounce.IsRepeating = false;
         debounce.Interval = TimeSpan.FromMilliseconds(120);
         debounce.Tick += (_, _) => _ = Refresh();
-        Rows.PointerMoved += (_, e) => { if (RowIndex(e.OriginalSource) is { } i && i != selected) Select(i, scroll: false); };
+        Rows.PointerMoved += (_, e) => { if (pointer.Moved() && RowIndex(e.OriginalSource) is { } i && i != selected) Select(i, scroll: false); };
         Rows.Tapped += (_, e) => { if (RowIndex(e.OriginalSource) is { } i) Run(items[i].Item, Action.Enter); };
         // 输入框模板自带的清除按钮不要（同剪贴板）：Esc 清空
         Loaded += (_, _) =>
@@ -266,6 +267,7 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
             catch (Exception e) { problem = e.Message; }
         }
         if (token.IsCancellationRequested || q != Input.Text.Trim()) return;
+        pointer.Rest();
         displayedQuery = q;
         Expanded = true;
         Body.Visibility = Foot.Visibility = Visibility.Visible;
