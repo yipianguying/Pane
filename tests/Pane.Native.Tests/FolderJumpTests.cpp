@@ -407,13 +407,22 @@ void DelayedRecognition(const std::wstring& root){
     WNDCLASSW wc{};wc.lpfnWndProc=DefWindowProcW;wc.hInstance=GetModuleHandleW(nullptr);wc.lpszClassName=L"SHELLDLL_DefView";
     RegisterClassW(&wc);
     auto log=root+L"\\recognition.log";SetEnvironmentVariableW(L"PANE_FOLDER_JUMP_LOG",log.c_str());
-    for(int mode=0;mode<6;mode++){
+    for(int mode=0;mode<7;mode++){
         HWND window=CreateWindowExW(0,L"#32770",L"fixture",WS_OVERLAPPEDWINDOW|WS_VISIBLE,0,0,200,160,nullptr,nullptr,wc.hInstance,nullptr);
         Check(window!=nullptr,"delayed fixture creates dialog before children");
         SetForegroundWindow(window);fixtureForeground=window;
         int requests=autoRequests;
         Service service(AutomaticTrigger);service.foreground=FixtureForeground;automaticService=&service;fixtureExplorers.clear();
+        if(mode==6)fixtureForeground=nullptr;
         Configuration config;config.automatic=mode==1;service.Apply(config);
+        if(mode==6){
+            service.DialogOpening(window);
+            service.CheckActivation();
+            Check(service.activationTimer&&!service.pending&&!service.keys.dialog,"后台对话框不能接管搜索");
+            fixtureForeground=window;
+            service.CheckActivation();
+            Check(!service.activationTimer,"前台确认后结束激活检查");
+        }
         Check(service.pending==window&&service.timer&&!service.keys.dialog,"unrecognized foreground waits regardless of auto setting");
         auto started=GetTickCount64();
         auto pump=[&](int ms){auto until=GetTickCount64()+ms;while(GetTickCount64()<until){MSG msg{};while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)){
@@ -435,7 +444,7 @@ void DelayedRecognition(const std::wstring& root){
                 CreateWindowExW(0,L"SysListView32",L"",WS_CHILD|WS_VISIBLE,0,0,30,30,shell,nullptr,wc.hInstance,nullptr);
             }
             pump(150);
-            bool recognized=mode==0||mode==1||mode==5;
+            bool recognized=mode==0||mode==1||mode==5||mode==6;
             Check((service.keys.dialog==window)==recognized,"only active bounded wait recognizes delayed controls");
             if(recognized)Check(service.keys.direct&&service.keys.menu,"delayed recognition really registers both hotkeys");
             Check(autoRequests-requests==(mode==1?1:0),"automatic request only when enabled");

@@ -1,7 +1,7 @@
 using Pane.Localization;
 // 对话框搜索框的宿主（设计负责人，2026-11-23，issue 81）。docs/design.md「对话框搜索」。
 // 服务（IDialogSearch，107）报告前台文件对话框的位置和状态；这里算搜索框贴在哪、多宽、往哪边展开，用 GlassPanel.SetBounds 跟着对话框走。
-// - 贴在对话框外的下边缘（间距 8，和对话框同宽、限在 420～756、水平居中）；下面放不下（不到搜索行 + 200）且上面更宽时贴到上边缘外，结果往上展开；
+// - 贴在对话框外的下边缘（间距 8，和对话框同宽、限在 420～756、水平居中）；当前内容放不下且上面更宽时贴到上边缘外，结果往上展开；
 // - 不激活出现；点击或对话框在前台时按启动器热键才聚焦；失去焦点回到对话框不收起，切到别的程序收起；
 // - 对话框不在前台、最小化、关闭时收起。设置：FolderJumpSettings.SearchBar / OpenOnEnter（FilterByType 由服务处理）。
 // - 「查看全部」（任务 125）：打开文件窗口为这个对话框选；对话框关了或换了一个，文件窗口回到普通模式。选了一项都记进搜索记忆。
@@ -108,13 +108,15 @@ public sealed partial class App
         var work = WorkAreaOf(info.Dialog);
         int gap = (int)Math.Round(8 * dpi), edge = (int)Math.Round(8 * dpi);
         double below = (work.Bottom - info.Bottom - gap - edge) / dpi, above = (info.Top - work.Top - gap - edge) / dpi;
-        bool up = below < DialogSearchView.CollapsedHeight + 200 && above > below;
+        double required = view.Expanded && view.Info?.Dialog == info.Dialog ? DialogSearchView.MinimumExpandedHeight : DialogSearchView.CollapsedHeight;
+        bool up = below < required && above > below;
         view.OpenOnEnter = Store.Current.FolderJump.OpenOnEnter;
         view.Room = up ? above : below;
         view.Apply(info, up);
         double height = view.RequestedHeight;
         int x = info.Left + (int)Math.Round((dlgW - width * dpi) / 2);
         int y = up ? info.Top - gap - (int)Math.Round(height * dpi) : info.Bottom + gap;
+        y = Math.Clamp(y, work.Top, Math.Max(work.Top, work.Bottom - (int)Math.Ceiling(height * dpi)));
         if (!panel.Shown) panel.Show(true, x, y, activate: false);
         panel.SetBounds(x, y, width, height);
     }

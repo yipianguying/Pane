@@ -35,6 +35,8 @@ void SearchDialog107(bool legacy,bool save,int mode,const std::wstring& start,co
     auto search=CreateWindowExW(0,wc.lpszClassName,L"fixture",WS_OVERLAPPEDWINDOW,
         0,0,120,40,nullptr,nullptr,wc.hInstance,nullptr);
     {std::lock_guard<std::mutex> lock(noticeMutex);notices.clear();}
+    // 先开启监听，再延迟提供真实前台。期间不重放前台事件，也不重新应用设置。
+    if(mode==5){requestedForeground=nullptr;apply(true,true);}
     auto selected=std::filesystem::path(target)/L"match.txt";
     if(!save&&mode==2){std::ofstream file(selected);file<<"fixture";}
     std::wstring result;
@@ -48,7 +50,8 @@ void SearchDialog107(bool legacy,bool save,int mode,const std::wstring& start,co
         ShowWindow(window,SW_SHOWNOACTIVATE);
         // 等待 Shell 完成初次布局，否则它自己的显示动作可能还原刚最小化的窗口。
         Sleep(400);
-        requestedForeground=window;apply(true,true);
+        requestedForeground=window;
+        if(mode!=5)apply(true,true);
         Check(Await107([&](auto& n){return n.window==window&&(n.flags&1)&&bool(n.flags&4)==save;}),"appearance, foreground and save kind");
         if(mode>=3){
             bool picker=mode==4;
@@ -124,6 +127,11 @@ void SearchDialog107(bool legacy,bool save,int mode,const std::wstring& start,co
             dialog->SetOptions(FOS_DONTADDTORECENT|FOS_NOCHANGEDIR|FOS_FORCEFILESYSTEM|(mode==4?FOS_PICKFOLDERS:0));
             COMDLG_FILTERSPEC filters[]={{L"All (*.*)",L"*.*"},{L"Text (*.txt)",L"*.txt"},{L"Image (*.png;*.jpg)",L"*.png;*.jpg"}};
             if(mode<3)dialog->SetFileTypes(3,filters);
+            if(mode==5){
+                COMDLG_FILTERSPEC programs{L"程序",L"*.exe;*.pif;*.com;*.bat;*.cmd"};
+                dialog->SetTitle(L"打开方式...");
+                dialog->SetFileTypes(1,&programs);
+            }
             auto events=new Events;DWORD cookie=0;dialog->Advise(events,&cookie);events->Release();
             if(SUCCEEDED(dialog->Show(nullptr))){
                 ComPtr<IShellItem> item;PWSTR path=nullptr;
@@ -139,6 +147,7 @@ void SearchDialog107(bool legacy,bool save,int mode,const std::wstring& start,co
 int MetadataSuite(){
     auto root=std::filesystem::temp_directory_path();
     for(int kind=0;kind<3;++kind)SearchDialog107(false,kind==1,kind==2?4:3,root.wstring(),root.wstring());
+    SearchDialog107(false,false,5,root.wstring(),root.wstring());
     logFile<<"assertions="<<assertions<<" failures="<<failures<<std::endl;return failures?1:0;
 }
 int SearchSuite(){

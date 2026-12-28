@@ -266,6 +266,28 @@ struct Service {
     std::function<void(int)> unregisterKey=[](int id){UnregisterHotKey(nullptr,id);};
     Configuration config;std::set<HWND> seen;HWND pending=nullptr;ULONGLONG deadline=0,started=0;UINT_PTR timer=0;int problem=0;
     HWND observedForeground=nullptr;bool pendingAutomatic=false,waitingRecognition=false;
+    HWINEVENTHOOK showHook=nullptr,startHook=nullptr;
+    UINT_PTR activationTimer=0;
+    HWND opening=nullptr;
+    ULONGLONG activationDeadline=0;
+    void CancelActivation(){
+        if(activationTimer)KillTimer(nullptr,activationTimer);
+        activationTimer=0;opening=nullptr;
+    }
+    void DialogOpening(HWND window){
+        // “打开方式”切换宿主时，窗口显示和前台切换可能先于实际激活。
+        if(!config.enabled||!window||GetAncestor(window,GA_ROOT)!=window||Class(window)!=L"#32770")return;
+        opening=window;activationDeadline=GetTickCount64()+1500;
+        if(!activationTimer)activationTimer=SetTimer(nullptr,0,80,nullptr);
+        if(!activationTimer)opening=nullptr;
+    }
+    void CheckActivation(){
+        if(!opening)return;
+        if(!IsWindow(opening)||GetTickCount64()>=activationDeadline){CancelActivation();return;}
+        if(foreground()!=opening||!IsWindowVisible(opening))return;
+        auto window=opening;CancelActivation();
+        Foreground(window);
+    }
     // 异步跳转线程只读取快照；销毁通知和首次捕获由事件线程维护。
     std::map<HWND,InitialFilename> initialFilenames;
     // 隐藏桌面夹具可替换查询；生产始终重新读取真实前台。
@@ -308,8 +330,9 @@ struct Service {
         CancelPending();
         trigger(window,3,0,0);
     }
-    void Foreground(HWND){
+    void Foreground(HWND notified){
         if(!config.enabled)return;auto window=foreground();auto name=Class(window);
+        if(notified!=window)DialogOpening(notified);
         bool entered=observedForeground!=window;observedForeground=window;
         if(pending&&pending!=window)CancelPending();
         if(name==L"CabinetWClass"||name==L"ExploreWClass"||name==L"ArkeWindow"){
@@ -332,7 +355,7 @@ struct Service {
             if(pending){timer=SetTimer(nullptr,0,40,nullptr);if(!timer)CancelPending();}
         }
     }
-    void Destroyed(HWND window){if(window&&window==tracker.dialog)tracker.Stop(true);seen.erase(window);{std::lock_guard<std::mutex> lock(mutex);initialFilenames.erase(window);activated.erase(window);}if(pending==window)CancelPending();if(keys.dialog==window)Register(nullptr);if(observedForeground==window)observedForeground=nullptr;}
+    void Destroyed(HWND window){if(window&&window==opening)CancelActivation();if(window&&window==tracker.dialog)tracker.Stop(true);seen.erase(window);{std::lock_guard<std::mutex> lock(mutex);initialFilenames.erase(window);activated.erase(window);}if(pending==window)CancelPending();if(keys.dialog==window)Register(nullptr);if(observedForeground==window)observedForeground=nullptr;}
     void Apply(Configuration next){
         if(!next.enabled||!next.dialogChanged)tracker.Stop(false);
         tracker.Configure(next);
@@ -340,12 +363,19 @@ struct Service {
         if(changed||!next.enabled)Register(nullptr);
         if(changed||!next.enabled)Problem(0);config=next;
         if(!config.enabled){
+            CancelActivation();DialogTracker::Release(showHook);DialogTracker::Release(startHook);
             CancelPending();observedForeground=nullptr;if(hook)UnhookWinEvent(hook);hook=nullptr;
             if(destroyHook)UnhookWinEvent(destroyHook);destroyHook=nullptr;return;
         }
         for(auto i=seen.begin();i!=seen.end();)if(!IsWindow(*i))i=seen.erase(i);else ++i;
         {std::lock_guard<std::mutex> lock(mutex);for(auto i=initialFilenames.begin();i!=initialFilenames.end();)if(!IsWindow(i->first))i=initialFilenames.erase(i);else ++i;}
         if(!config.automatic)pendingAutomatic=false;
+        auto opened=+[](HWINEVENTHOOK,DWORD event,HWND window,LONG object,LONG child,DWORD,DWORD){
+            if(current&&(event==EVENT_SYSTEM_DIALOGSTART||(object==OBJID_WINDOW&&child==CHILDID_SELF)))
+                current->DialogOpening(window);
+        };
+        if(!showHook)showHook=SetWinEventHook(EVENT_OBJECT_SHOW,EVENT_OBJECT_SHOW,nullptr,opened,0,0,WINEVENT_OUTOFCONTEXT);
+        if(!startHook)startHook=SetWinEventHook(EVENT_SYSTEM_DIALOGSTART,EVENT_SYSTEM_DIALOGSTART,nullptr,opened,0,0,WINEVENT_OUTOFCONTEXT);
         if(!hook)hook=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,nullptr,[](HWINEVENTHOOK,DWORD,HWND window,LONG,LONG,DWORD,DWORD){if(current)current->Foreground(window);},0,0,WINEVENT_OUTOFCONTEXT);
         if(!destroyHook)destroyHook=SetWinEventHook(EVENT_OBJECT_DESTROY,EVENT_OBJECT_DESTROY,nullptr,[](HWINEVENTHOOK,DWORD,HWND window,LONG object,LONG child,DWORD,DWORD){if(current&&object==OBJID_WINDOW&&child==CHILDID_SELF)current->Destroyed(window);},0,0,WINEVENT_OUTOFCONTEXT);
         Foreground(foreground());
@@ -360,6 +390,7 @@ struct Service {
             if(msg.message==WM_APP+46){auto request=reinterpret_cast<ApplyRequest*>(msg.lParam);Apply(request->config);SetEvent(request->done);}
             else if(msg.message==WM_APP+55){auto r=reinterpret_cast<DiagnosticRequest*>(msg.lParam);r->bits=(hook?1:0)|(destroyHook?2:0)|(timer?4:0)|(keys.direct?8:0)|(keys.menu?16:0);SetEvent(r->done);}
             else if(msg.message==WM_TIMER&&timer&&msg.wParam==timer)TryPending();
+            else if(msg.message==WM_TIMER&&activationTimer&&msg.wParam==activationTimer)CheckActivation();
             else if(msg.message==WM_TIMER&&tracker.timer&&msg.wParam==tracker.timer)tracker.Flush(foreground());
             else if(msg.message==WM_TIMER&&tracker.typeTimer&&msg.wParam==tracker.typeTimer)tracker.CheckType(foreground());
             else if(msg.message==WM_HOTKEY&&config.enabled&&keys.dialog&&foreground()==keys.dialog){

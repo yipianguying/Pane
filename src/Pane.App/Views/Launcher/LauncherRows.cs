@@ -113,15 +113,16 @@ public sealed partial class LauncherRow : INotifyPropertyChanged
     /// <summary>算在「结果」里、可以用 Ctrl+数字打开的行：应用、命令、文件（动作格子归 Alt；算式卡片没地方放徽章，「查看全部」和附件也不算）。</summary>
     public bool IsResult => Cell is LauncherCell.App or LauncherCell.Command or LauncherCell.File;
 
-    // 同一个图标只解码一次；按 2 倍显示尺寸解码（行 32、格子 40 DIP），图标缓存是 256px，不按原尺寸解码省内存
+    // 同一个图标只解码一次；按格子尺寸解码，系统会按屏幕缩放比例换算物理像素
     static readonly Dictionary<string, BitmapImage> pictures = new(StringComparer.OrdinalIgnoreCase);
+    internal static void ClearPictures() => pictures.Clear();
     static ImageSource? Load(string? path)
     {
         if (string.IsNullOrEmpty(path)) return null;
         if (pictures.TryGetValue(path, out var cached)) return cached;
         if (!File.Exists(path)) return null;
-        if (pictures.Count > 300) pictures.Clear();
-        var image = new BitmapImage { DecodePixelWidth = 80, DecodePixelType = DecodePixelType.Logical, UriSource = new Uri(path) };
+        if (pictures.Count >= 128) pictures.Clear();
+        var image = new BitmapImage { DecodePixelWidth = 40, DecodePixelType = DecodePixelType.Logical, UriSource = new Uri(path) };
         pictures[path] = image;
         return image;
     }
