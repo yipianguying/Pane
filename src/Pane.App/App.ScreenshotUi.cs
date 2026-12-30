@@ -42,16 +42,16 @@ public sealed partial class App
             else if (TakeExtractIntent()) screenshotUi.EnterTextMode();
         }
         var session = screenshotUi;
-        var view = new ScreenshotOverlay(session, monitor, Glass.Dark);
-        session.Overlays.Add(view);
-        view.Unloaded += (_, _) =>
-        {
-            session.Overlays.Remove(view);
-            if (session.Overlays.Count == 0 && screenshotUi == session) screenshotUi = null;
-        };
-        if (designScreenshot != null) view.Loaded += (_, _) => DesignScreenshotLoaded(session);
+        Action? onLoaded = null;
+        if (designScreenshot != null) onLoaded += () => DesignScreenshotLoaded(session);
         // 延时截图刚到点（任务 194）：各块屏都建好后把原来的选区放回去
-        if (delayRestore != null) view.Loaded += (_, _) => RestorePendingDelay(session);
+        if (delayRestore != null) onLoaded += () => RestorePendingDelay(session);
+        var view = new ScreenshotOverlay(session, monitor, Glass.Dark, onLoaded, overlay =>
+        {
+            session.Overlays.Remove(overlay);
+            if (session.Overlays.Count == 0 && screenshotUi == session) screenshotUi = null;
+        });
+        session.Overlays.Add(view);
         return view;
     }
 

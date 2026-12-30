@@ -29,17 +29,18 @@ static partial class Program
         if(args is ["--vault"]){await Vault106Tests();await Vault98Tests();TestResults.Pass();return;}
         if(args is ["--hidden-paste",var output]){HiddenPasteTests(output);return;}
         // 无参数时使用同一工作树的 JIT 构建所生成的原生库。
-        string native = args.Length == 0 || args is ["--copy-only"]
+        string native = args.Length == 0 || args is ["--copy-only" or "--screenshot-copy-30"]
             ? Path.GetFullPath("../../../../../src/Pane.App/bin/native/Pane.Native.dll", AppContext.BaseDirectory)
             : Path.GetFullPath(args[0]);
         NativeLibrary.SetDllImportResolver(Assembly.GetExecutingAssembly(),(name,_,_)=>name=="Pane.Native.dll"?NativeLibrary.Load(native):0);
         if(args is [_,"--115"]){await DragOut115Tests();Console.WriteLine($"PASS clipboard --115 assertions={checks}");TestResults.Pass();return;}
         if(args is ["--copy-only"]) args = [native, "--copy-only"];
-        if(args is [_, "--copy-only" or "--106" or "--173" or "--174" or "--175" or "--177" or "--179"])
+        if(args is ["--screenshot-copy-30"]) args = [native, "--screenshot-copy-30"];
+        if(args is [_, "--copy-only" or "--106" or "--173" or "--174" or "--175" or "--177" or "--179" or "--screenshot-copy-30"])
         {
             try
             {
-                IsolatedClipboard(args[1] switch { "--copy-only" => CopyOnlyCases, "--106" => Clipboard106Cases, "--174" => Screenshot174Cases, "--175" => Pin175Cases, "--177" => Record177Copy, "--179" => CopyFiles179Clipboard, _ => Pin173Cases });
+                IsolatedClipboard(args[1] switch { "--copy-only" => CopyOnlyCases, "--106" => Clipboard106Cases, "--174" => Screenshot174Cases, "--175" => Pin175Cases, "--177" => Record177Copy, "--179" => CopyFiles179Clipboard, "--screenshot-copy-30" => ScreenshotCopyMemory30Cases, _ => Pin173Cases });
                 Console.WriteLine($"PASS clipboard {args[1]} assertions={checks}; isolatedWindowStation=1");
                 TestResults.Pass();
             }

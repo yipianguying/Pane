@@ -5,6 +5,7 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Pane.Contracts;
 using Pane.Localization;
@@ -100,9 +101,13 @@ public sealed partial class ScreenshotOverlay
         start.Children.Add(new TextBlock { Text = Strings.Screenshot_RecordStart, Foreground = white, FontSize = 12, FontFamily = Text1Proto.FontFamily, VerticalAlignment = VerticalAlignment.Center });
         start.Children.Add(new TextBlock { Text = "Enter", Foreground = white, Opacity = 0.7, FontSize = 11, FontFamily = Text1Proto.FontFamily, VerticalAlignment = VerticalAlignment.Center });
         var primary = new Border { Height = 32, Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(4, 0, 0, 0), CornerRadius = new CornerRadius(9), Background = (SolidColorBrush)Application.Current.Resources["PaneAccentBrush"], Child = start };
-        primary.PointerEntered += (_, _) => primary.Opacity = 0.9;
-        primary.PointerExited += (_, _) => primary.Opacity = 1;
-        primary.Tapped += (_, e) => { e.Handled = true; Session.StartRecord(); };
+        PointerEventHandler pEnter = (_, _) => primary.Opacity = 0.9;
+        PointerEventHandler pExit = (_, _) => primary.Opacity = 1;
+        TappedEventHandler pTap = (_, e) => { e.Handled = true; Session.StartRecord(); };
+        primary.PointerEntered += pEnter;
+        primary.PointerExited += pExit;
+        primary.Tapped += pTap;
+        detach.Add(() => { primary.PointerEntered -= pEnter; primary.PointerExited -= pExit; primary.Tapped -= pTap; primary.Background = null; });
         Swallow(primary);
         recordItems.Children.Add(primary);
     }
@@ -117,9 +122,13 @@ public sealed partial class ScreenshotOverlay
         row.Children.Add(new TextBlock { Text = label, FontSize = 12, FontFamily = Text1Proto.FontFamily, Foreground = Text1Proto.Foreground, VerticalAlignment = VerticalAlignment.Center, FontWeight = glyph == null ? FontWeights.SemiBold : FontWeights.Normal });
         chip.Children.Add(row);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, label);
-        chip.PointerEntered += (_, _) => { if (chip.Opacity == 1 && chip.Tag is not true) chip.Background = HoverProto.Background; };
-        chip.PointerExited += (_, _) => { if (chip.Tag is not true) chip.Background = Transparent; };
-        chip.Tapped += (_, e) => { e.Handled = true; if (chip.Opacity == 1) run(); };
+        PointerEventHandler enter = (_, _) => { if (chip.Opacity == 1 && chip.Tag is not true) chip.Background = HoverProto.Background; };
+        PointerEventHandler exit = (_, _) => { if (chip.Tag is not true) chip.Background = Transparent; };
+        TappedEventHandler tap = (_, e) => { e.Handled = true; if (chip.Opacity == 1) run(); };
+        chip.PointerEntered += enter;
+        chip.PointerExited += exit;
+        chip.Tapped += tap;
+        detach.Add(() => { chip.PointerEntered -= enter; chip.PointerExited -= exit; chip.Tapped -= tap; ToolTipService.SetToolTip(chip, null); });
         Swallow(chip);
         return chip;
     }

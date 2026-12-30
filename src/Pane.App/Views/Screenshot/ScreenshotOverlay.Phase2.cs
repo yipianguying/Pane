@@ -28,7 +28,8 @@ public sealed partial class ScreenshotOverlay
     /// <summary>选区里的冻结原图（BGRA，没打码、没标注）；选区不在这块屏里时为 null。</summary>
     internal byte[]? CropFrame(ScreenRect rect)
     {
-        var image = Monitor.Image;
+        if (released || monitor is not { } m) return null;
+        var image = m.Image;
         int lx = rect.X - bounds.X, ly = rect.Y - bounds.Y;
         if (lx < 0 || ly < 0 || rect.Width <= 0 || rect.Height <= 0 || lx + rect.Width > image.Width || ly + rect.Height > image.Height) return null;
         var pixels = new byte[rect.Width * rect.Height * 4];
@@ -39,21 +40,35 @@ public sealed partial class ScreenshotOverlay
     /// <summary>把上次截图的原图写回这次冻结画面的那一块（合成、马赛克、放大镜都取它），再盖一张补丁图显示。</summary>
     internal void PatchFrame(ScreenRect rect, byte[] pixels)
     {
-        var image = Monitor.Image;
+        if (released || monitor is not { } m) return;
+        var image = m.Image;
         int lx = rect.X - bounds.X, ly = rect.Y - bounds.Y;
         if (lx < 0 || ly < 0 || lx + rect.Width > image.Width || ly + rect.Height > image.Height || pixels.Length != rect.Width * rect.Height * 4) return;
         for (int y = 0; y < rect.Height; y++) Buffer.BlockCopy(pixels, y * rect.Width * 4, image.Pixels, ((ly + y) * image.Width + lx) * 4, rect.Width * 4);
-        var bitmap = new WriteableBitmap(rect.Width, rect.Height);
-        using (var stream = bitmap.PixelBuffer.AsStream()) stream.Write(pixels);
-        bitmap.Invalidate();
-        RestorePatch.Source = bitmap;
+        RestorePatch.Source = null;
+        restoreSource?.Dispose();
+        var source = new SoftwareBitmapSource();
+        restoreSource = source;
+        RestorePatch.Source = source;
         var r = ToDip(rect);
         Canvas.SetLeft(RestorePatch, r.X);
         Canvas.SetTop(RestorePatch, r.Y);
         RestorePatch.Width = r.Width;
         RestorePatch.Height = r.Height;
         RestorePatch.Visibility = Visibility.Visible;
+        _ = PresentRestorePatchAsync(source, rect.Width, rect.Height, pixels);
         mosaicPixels = null;
+    }
+
+    async Task PresentRestorePatchAsync(SoftwareBitmapSource target, int w, int h, byte[] pixels)
+    {
+        try
+        {
+            using var software = App.CreateSoftwareBitmap(w, h, pixels);
+            if (!released && ReferenceEquals(restoreSource, target)) await target.SetBitmapAsync(software);
+        }
+        catch (ObjectDisposedException) { }
+        catch (System.Runtime.InteropServices.COMException) when (released || !ReferenceEquals(restoreSource, target)) { }
     }
 
     // ---------------- 尺寸标牌和尺寸菜单 ----------------
@@ -76,14 +91,18 @@ public sealed partial class ScreenshotOverlay
 
     void WireSizeTag()
     {
-        SizeTag.Tapped += (_, e) =>
+        TappedEventHandler tap = (_, e) =>
         {
             e.Handled = true;
             if (SizeMenu.Visibility == Visibility.Visible) HideSizeMenu();
             else ShowSizeMenu();
         };
-        SizeTag.PointerEntered += (_, _) => SizeTag.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xCC, 0, 0, 0));
-        SizeTag.PointerExited += (_, _) => SizeTag.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xA6, 0, 0, 0));
+        PointerEventHandler enter = (_, _) => SizeTag.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xCC, 0, 0, 0));
+        PointerEventHandler exit = (_, _) => SizeTag.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xA6, 0, 0, 0));
+        SizeTag.Tapped += tap;
+        SizeTag.PointerEntered += enter;
+        SizeTag.PointerExited += exit;
+        detach.Add(() => { SizeTag.Tapped -= tap; SizeTag.PointerEntered -= enter; SizeTag.PointerExited -= exit; });
         Swallow(SizeTag);
         Swallow(SizeMenu);
         Swallow(QrChip);
@@ -97,12 +116,15 @@ public sealed partial class ScreenshotOverlay
     {
         if (SizeMenu.Visibility != Visibility.Visible) return;
         SizeMenu.Visibility = Visibility.Collapsed;
+        RunDetach(sizeMenuDetach);
+        SizeMenuItems.Children.Clear();
         Focus(FocusState.Programmatic);
     }
 
     void ShowSizeMenu()
     {
         if (Session.Selection is not { } sel || Session.Restored) return;
+        RunDetach(sizeMenuDetach);
         SizeMenuItems.Children.Clear();
 
         // 第一行：宽 × 高（物理像素），回车生效
@@ -123,11 +145,16 @@ public sealed partial class ScreenshotOverlay
             }
         }
         foreach (var box in new[] { w, h })
-            box.KeyDown += (_, e) =>
+        {
+            var b = box;
+            KeyEventHandler key = (_, e) =>
             {
                 if (e.Key == VirtualKey.Enter) { e.Handled = true; Apply(); }
                 else if (e.Key == VirtualKey.Escape) { e.Handled = true; HideSizeMenu(); }
             };
+            b.KeyDown += key;
+            sizeMenuDetach.Add(() => b.KeyDown -= key);
+        }
         var inputs = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Padding = new Thickness(6, 4, 6, 6), HorizontalAlignment = HorizontalAlignment.Left };
         inputs.Children.Add(w);
         inputs.Children.Add(new TextBlock { Text = "×", VerticalAlignment = VerticalAlignment.Center, Foreground = Text3Proto.Foreground, FontFamily = Text1Proto.FontFamily });
@@ -142,14 +169,19 @@ public sealed partial class ScreenshotOverlay
             SizeMenuItems.Children.Add(MenuRow("ruler", $"{p.Width} × {p.Height}", null, () => { HideSizeMenu(); Session.Resize(p.Width, p.Height); }));
         foreach (var p in Session.App.Store.Current.Screenshot.SizePresets)
         {
-            var row = MenuRow("ruler", $"{p.Width} × {p.Height}", null, () => { HideSizeMenu(); Session.Resize(p.Width, p.Height); });
+            var preset = p;
+            var row = MenuRow("ruler", $"{preset.Width} × {preset.Height}", null, () => { HideSizeMenu(); Session.Resize(preset.Width, preset.Height); });
             var remove = new Grid { Width = 22, Height = 22, CornerRadius = new CornerRadius(6), Background = Transparent };
             remove.Children.Add(new PaneIcon { Glyph = "close", Width = 12, Height = 12, Foreground = Text3Proto.Foreground, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
             ToolTipService.SetToolTip(remove, Strings.Common_Remove);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(remove, Strings.Common_Remove);
-            remove.PointerEntered += (_, _) => remove.Background = HoverProto.Background;
-            remove.PointerExited += (_, _) => remove.Background = Transparent;
-            remove.Tapped += (_, e) => { e.Handled = true; Session.RemovePreset(p); ShowSizeMenu(); };
+            PointerEventHandler remEnter = (_, _) => remove.Background = HoverProto.Background;
+            PointerEventHandler remExit = (_, _) => remove.Background = Transparent;
+            TappedEventHandler remTap = (_, e) => { e.Handled = true; Session.RemovePreset(preset); ShowSizeMenu(); };
+            remove.PointerEntered += remEnter;
+            remove.PointerExited += remExit;
+            remove.Tapped += remTap;
+            sizeMenuDetach.Add(() => { remove.PointerEntered -= remEnter; remove.PointerExited -= remExit; remove.Tapped -= remTap; ToolTipService.SetToolTip(remove, null); });
             Grid.SetColumn(remove, 2);
             row.Children.Add(remove);
             SizeMenuItems.Children.Add(row);
@@ -159,7 +191,9 @@ public sealed partial class ScreenshotOverlay
 
         SizeMenu.Visibility = Visibility.Visible;
         PlaceSizeMenu();
-        w.Loaded += (_, _) => { w.Focus(FocusState.Programmatic); w.SelectAll(); };
+        RoutedEventHandler wLoaded = (_, _) => { w.Focus(FocusState.Programmatic); w.SelectAll(); };
+        w.Loaded += wLoaded;
+        sizeMenuDetach.Add(() => w.Loaded -= wLoaded);
     }
 
     void PlaceSizeMenu()
@@ -189,9 +223,13 @@ public sealed partial class ScreenshotOverlay
             Grid.SetColumn(s, 2);
             row.Children.Add(s);
         }
-        row.PointerEntered += (_, _) => row.Background = HoverProto.Background;
-        row.PointerExited += (_, _) => row.Background = Transparent;
-        row.Tapped += (_, e) => { e.Handled = true; run(); };
+        PointerEventHandler enter = (_, _) => row.Background = HoverProto.Background;
+        PointerEventHandler exit = (_, _) => row.Background = Transparent;
+        TappedEventHandler tap = (_, e) => { e.Handled = true; run(); };
+        row.PointerEntered += enter;
+        row.PointerExited += exit;
+        row.Tapped += tap;
+        sizeMenuDetach.Add(() => { row.PointerEntered -= enter; row.PointerExited -= exit; row.Tapped -= tap; });
         return row;
     }
 
@@ -220,6 +258,7 @@ public sealed partial class ScreenshotOverlay
     {
         var look = Session.Look;
         var text = Session.App.Store.Current.Screenshot.Beautify?.WatermarkText;
+        RunDetach(beautyDetach);
         BeautyItems.Children.Clear();
         BeautyItems.Children.Add(BeautyChip(Strings.Screenshot_Rounded, look.Rounded, true, null, () => Session.SetLook(look with { Rounded = !look.Rounded })));
         BeautyItems.Children.Add(BeautyChip(Strings.Screenshot_Shadow, look.Shadow, true, null, () => Session.SetLook(look with { Shadow = !look.Shadow })));
@@ -242,8 +281,10 @@ public sealed partial class ScreenshotOverlay
             var name = BackgroundNames[i]();
             ToolTipService.SetToolTip(swatch, name);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(swatch, name);
-            swatch.Tapped += (_, e) => { e.Handled = true; Session.SetLook(look with { Background = index }); };
-            Swallow(swatch);
+            TappedEventHandler tap = (_, e) => { e.Handled = true; Session.SetLook(look with { Background = index }); };
+            swatch.Tapped += tap;
+            beautyDetach.Add(() => { swatch.Tapped -= tap; ToolTipService.SetToolTip(swatch, null); });
+            Swallow(swatch, beautyDetach);
             BeautyItems.Children.Add(swatch);
         }
         BeautyItems.Children.Add(new Border { Width = 1, Height = 16, Margin = new Thickness(2, 0, 2, 0), Background = HoverProto.BorderBrush, VerticalAlignment = VerticalAlignment.Center });
@@ -261,8 +302,10 @@ public sealed partial class ScreenshotOverlay
         chip.Opacity = enabled ? 1 : 0.35;
         if (tip != null) ToolTipService.SetToolTip(chip, tip);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, label);
-        chip.Tapped += (_, e) => { e.Handled = true; if (enabled) run(); };
-        Swallow(chip);
+        TappedEventHandler tap = (_, e) => { e.Handled = true; if (enabled) run(); };
+        chip.Tapped += tap;
+        beautyDetach.Add(() => { chip.Tapped -= tap; if (tip != null) ToolTipService.SetToolTip(chip, null); });
+        Swallow(chip, beautyDetach);
         return chip;
     }
 
@@ -387,41 +430,63 @@ public sealed partial class ScreenshotOverlay
     /// <summary>选区停稳 300 ms 后在后台扫一次（只扫选区原图）；选区一变就取消。</summary>
     void ScheduleQr()
     {
-        var sel = Session.Selection;
-        bool want = IsOwner && drag == DragKind.None && !Session.Finishing && !Session.LiveMode && !Session.TextMode && sel != null && Session.App.Screenshot != null && Session.App.Store.Current.Screenshot.DetectQr;
+        if (released || session is not { } s) { CancelQr(); return; }
+        var sel = s.Selection;
+        bool want = IsOwner && drag == DragKind.None && !s.Finishing && !s.LiveMode && !s.TextMode && sel != null && s.App.Screenshot != null && s.App.Store.Current.Screenshot.DetectQr;
         if (!want) { CancelQr(); return; }
-        if (sel == qrPending || sel == Session.QrFor) return;
+        if (sel == qrPending || sel == s.QrFor) return;
         CancelQr();
         qrPending = sel;
         if (qrTimer == null)
         {
             qrTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
-            qrTimer.Tick += (_, _) => { qrTimer.Stop(); _ = ScanQr(); };
+            qrTimer.Tick += OnQrTimerTick;
         }
         qrTimer.Start();
+    }
+
+    void OnQrTimerTick(object? sender, object e)
+    {
+        qrTimer?.Stop();
+        _ = ScanQr();
     }
 
     void CancelQr()
     {
         qrTimer?.Stop();
         qrScan?.Cancel();
+        qrScan?.Dispose();
         qrScan = null;
         qrPending = null;
     }
 
+    void ReleaseQr()
+    {
+        CancelQr();
+        if (qrTimer != null)
+        {
+            qrTimer.Tick -= OnQrTimerTick;
+            qrTimer = null;
+        }
+    }
+
     async Task ScanQr()
     {
-        if (qrPending is not { } sel || Session.App.Screenshot is not { } service || CropFrame(sel) is not { } pixels) return;
+        if (released || session is not { } s || qrPending is not { } sel || s.App.Screenshot is not { } service || CropFrame(sel) is not { } pixels) return;
         var scan = new CancellationTokenSource();
         qrScan = scan;
         try
         {
             var codes = await service.ScanQrAsync(new ScreenshotImage(sel.Width, sel.Height, pixels), scan.Token);
-            if (scan.IsCancellationRequested || Session.Selection != sel) return;
-            Session.SetQr(sel, codes.Select(c => c with { Bounds = c.Bounds with { X = c.Bounds.X + sel.X, Y = c.Bounds.Y + sel.Y } }).ToList());
+            if (released || scan.IsCancellationRequested || session != s || s.Selection != sel) return;
+            s.SetQr(sel, codes.Select(c => c with { Bounds = c.Bounds with { X = c.Bounds.X + sel.X, Y = c.Bounds.Y + sel.Y } }).ToList());
         }
         catch (Exception) { }
-        finally { if (qrScan == scan) { qrScan = null; qrPending = null; } }
+        finally
+        {
+            if (qrScan == scan) { qrScan = null; qrPending = null; }
+            scan.Dispose();
+        }
     }
 
     /// <summary>二维码小片和虚线框：只对当前选区的结果、工具条显示着时出。</summary>
@@ -455,6 +520,7 @@ public sealed partial class ScreenshotOverlay
 
     void BuildQrChip(ScreenshotQrCode code)
     {
+        RunDetach(qrDetach);
         QrChip.Tag = code;
         QrItems.Children.Clear();
         var text = code.Text.Trim();
@@ -463,6 +529,7 @@ public sealed partial class ScreenshotOverlay
         var shown = link ? System.Text.RegularExpressions.Regex.Replace(text, "^https?://", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase) : text.ReplaceLineEndings(" ");
         var label = new TextBlock { Text = shown, MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = Text1Proto.Foreground, FontFamily = Text1Proto.FontFamily };
         ToolTipService.SetToolTip(label, text);
+        qrDetach.Add(() => ToolTipService.SetToolTip(label, null));
         QrItems.Children.Add(label);
         if (link) QrItems.Children.Add(QrButton(Strings.Common_Open, () => Session.UseQr(text, true)));
         QrItems.Children.Add(QrButton(Strings.Common_Copy, () => Session.UseQr(text, false)));
@@ -472,10 +539,14 @@ public sealed partial class ScreenshotOverlay
     {
         var b = new Grid { Height = 28, Padding = new Thickness(10, 0, 10, 0), CornerRadius = new CornerRadius(8), Background = HoverProto.Background, VerticalAlignment = VerticalAlignment.Center };
         b.Children.Add(new TextBlock { Text = label, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = Text1Proto.Foreground, FontFamily = Text1Proto.FontFamily });
-        b.PointerEntered += (_, _) => b.Background = SelectedProto.Background;
-        b.PointerExited += (_, _) => b.Background = HoverProto.Background;
-        b.Tapped += (_, e) => { e.Handled = true; run(); };
-        Swallow(b);
+        PointerEventHandler enter = (_, _) => b.Background = SelectedProto.Background;
+        PointerEventHandler exit = (_, _) => b.Background = HoverProto.Background;
+        TappedEventHandler tap = (_, e) => { e.Handled = true; run(); };
+        b.PointerEntered += enter;
+        b.PointerExited += exit;
+        b.Tapped += tap;
+        qrDetach.Add(() => { b.PointerEntered -= enter; b.PointerExited -= exit; b.Tapped -= tap; });
+        Swallow(b, qrDetach);
         return b;
     }
 }

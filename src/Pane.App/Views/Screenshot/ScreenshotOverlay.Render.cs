@@ -2,6 +2,7 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Shapes;
@@ -20,6 +21,7 @@ public sealed partial class ScreenshotOverlay
 
     internal void Refresh()
     {
+        if (released || session == null || monitor == null) return;
         var sel = Session.Selection;
         bool owner = IsOwner;
         // 压暗：选区（或还没框选时的吸附框）挖空；选区在别的屏上时整屏压暗
@@ -186,9 +188,17 @@ public sealed partial class ScreenshotOverlay
 
     internal void RenderMosaic()
     {
+        if (released || session == null || monitor == null) return;
         if (Session.Owner != this || !Session.Marks.Any(m => m.IsMosaic))
         {
-            if (mosaicPixels != null) { mosaicPixels = null; mosaicBitmap = null; MosaicImage.Source = null; }
+            if (mosaicPixels != null || mosaicSource != null)
+            {
+                mosaicPixels = null;
+                mosaicDirty = false;
+                MosaicImage.Source = null;
+                mosaicSource?.Dispose();
+                mosaicSource = null;
+            }
             return;
         }
         var image = Monitor.Image;
@@ -196,15 +206,32 @@ public sealed partial class ScreenshotOverlay
         mosaicPixels ??= new byte[w * h * 4];
         Array.Clear(mosaicPixels);
         foreach (var m in Session.Marks.Where(m => m.IsMosaic)) Pixelate(m);
-        if (mosaicBitmap == null)
+        if (mosaicSource == null)
         {
-            mosaicBitmap = new WriteableBitmap(w, h);
-            MosaicImage.Source = mosaicBitmap;
+            mosaicSource = new SoftwareBitmapSource();
+            MosaicImage.Source = mosaicSource;
             MosaicImage.Width = width;
             MosaicImage.Height = height;
         }
-        using (var stream = mosaicBitmap.PixelBuffer.AsStream()) stream.Write(mosaicPixels);
-        mosaicBitmap.Invalidate();
+        mosaicDirty = true;
+        if (!mosaicPresenting) _ = PresentMosaicAsync();
+    }
+
+    async Task PresentMosaicAsync()
+    {
+        mosaicPresenting = true;
+        try
+        {
+            while (mosaicDirty && !released && monitor is { } m && mosaicPixels is { } px && mosaicSource is { } target)
+            {
+                mosaicDirty = false;
+                using var software = App.CreateSoftwareBitmap(m.Image.Width, m.Image.Height, px, Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied);
+                await target.SetBitmapAsync(software);
+            }
+        }
+        catch (ObjectDisposedException) { }
+        catch (COMException) when (released || mosaicSource == null) { }
+        finally { mosaicPresenting = false; }
     }
 
     void Pixelate(ScreenMark m)
@@ -318,7 +345,7 @@ public sealed partial class ScreenshotOverlay
                         px[o + 3] = 255;
                     }
             }
-        using (var stream = magnifierBitmap!.PixelBuffer.AsStream()) stream.Write(px);
+        using (var stream = magnifierBitmap!.PixelBuffer.AsStream()) stream.Write(px, 0, px.Length);
         magnifierBitmap.Invalidate();
         var c = ColorAt(pointer.X, pointer.Y) ?? Windows.UI.Color.FromArgb(255, 0, 0, 0);
         MagnifierPos.Text = $"{pointer.X}, {pointer.Y}";
@@ -452,9 +479,13 @@ public sealed partial class ScreenshotOverlay
         copy.Children.Add(new TextBlock { Text = "Enter", Foreground = white, Opacity = 0.7, FontSize = 11, FontFamily = Text1Proto.FontFamily, VerticalAlignment = VerticalAlignment.Center });
         var accent = (SolidColorBrush)Application.Current.Resources["PaneAccentBrush"];
         var primary = new Border { Height = 32, Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(4, 0, 0, 0), CornerRadius = new CornerRadius(9), Background = accent, Child = copy };
-        primary.PointerEntered += (_, _) => primary.Opacity = 0.9;
-        primary.PointerExited += (_, _) => primary.Opacity = 1;
-        primary.Tapped += (_, e) => { e.Handled = true; Session.Copy(); };
+        PointerEventHandler primaryEnter = (_, _) => primary.Opacity = 0.9;
+        PointerEventHandler primaryExit = (_, _) => primary.Opacity = 1;
+        TappedEventHandler primaryTap = (_, e) => { e.Handled = true; Session.Copy(); };
+        primary.PointerEntered += primaryEnter;
+        primary.PointerExited += primaryExit;
+        primary.Tapped += primaryTap;
+        detach.Add(() => { primary.PointerEntered -= primaryEnter; primary.PointerExited -= primaryExit; primary.Tapped -= primaryTap; primary.Background = null; });
         Swallow(primary);
         BarItems.Children.Add(primary);
         Swallow(Bar);
@@ -462,13 +493,24 @@ public sealed partial class ScreenshotOverlay
         WireSizeTag();
     }
 
+    static readonly PointerEventHandler SwallowPointer = (_, a) => a.Handled = true;
+    static readonly DoubleTappedEventHandler SwallowDoubleTap = (_, a) => a.Handled = true;
+    static readonly RightTappedEventHandler SwallowRightTap = (_, a) => a.Handled = true;
+
     /// <summary>工具条、参数条上的点击不传到截图层（不当成框选或画标注）。</summary>
-    static void Swallow(UIElement e)
+    void Swallow(UIElement e, List<Action>? list = null)
     {
-        e.PointerPressed += (_, a) => a.Handled = true;
-        e.PointerReleased += (_, a) => a.Handled = true;
-        e.DoubleTapped += (_, a) => a.Handled = true;
-        e.RightTapped += (_, a) => a.Handled = true;
+        e.PointerPressed += SwallowPointer;
+        e.PointerReleased += SwallowPointer;
+        e.DoubleTapped += SwallowDoubleTap;
+        e.RightTapped += SwallowRightTap;
+        (list ?? detach).Add(() =>
+        {
+            e.PointerPressed -= SwallowPointer;
+            e.PointerReleased -= SwallowPointer;
+            e.DoubleTapped -= SwallowDoubleTap;
+            e.RightTapped -= SwallowRightTap;
+        });
     }
 
     (Grid Button, PaneIcon Icon) BarButton(string glyph, string tip, Action run)
@@ -478,9 +520,19 @@ public sealed partial class ScreenshotOverlay
         button.Children.Add(icon);
         ToolTipService.SetToolTip(button, tip);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, tip);
-        button.PointerEntered += (_, _) => { if (button.Opacity == 1 && button.Tag is not true) button.Background = HoverProto.Background; };
-        button.PointerExited += (_, _) => { if (button.Tag is not true) button.Background = Transparent; };
-        button.Tapped += (_, e) => { e.Handled = true; if (button.Opacity == 1) run(); };
+        PointerEventHandler enter = (_, _) => { if (button.Opacity == 1 && button.Tag is not true) button.Background = HoverProto.Background; };
+        PointerEventHandler exit = (_, _) => { if (button.Tag is not true) button.Background = Transparent; };
+        TappedEventHandler tap = (_, e) => { e.Handled = true; if (button.Opacity == 1) run(); };
+        button.PointerEntered += enter;
+        button.PointerExited += exit;
+        button.Tapped += tap;
+        detach.Add(() =>
+        {
+            button.PointerEntered -= enter;
+            button.PointerExited -= exit;
+            button.Tapped -= tap;
+            ToolTipService.SetToolTip(button, null);
+        });
         Swallow(button);
         return (button, icon);
     }
@@ -553,9 +605,10 @@ public sealed partial class ScreenshotOverlay
     {
         var target = Session.Picked;
         var kind = target?.Kind ?? Session.Tool;
+        RunDetach(propsDetach);
+        PropsItems.Children.Clear();
         if (kind == MarkTool.None) { Props.Visibility = Visibility.Collapsed; return; }
         int color = target?.Color ?? Session.Color, level = target?.Level ?? Session.Level;
-        PropsItems.Children.Clear();
         if (kind == MarkTool.Mosaic)
         {
             bool brush = target?.Brush ?? Session.MosaicBrush;
@@ -566,8 +619,10 @@ public sealed partial class ScreenshotOverlay
                 Toggle(chip, null, brush == value, SelectedProto.Background, SelectedProto.BorderBrush, Text1Proto.Foreground);
                 bool enabled = target == null;   // 画好的马赛克不改方式
                 chip.Opacity = enabled || brush == value ? 1 : 0.35;
-                chip.Tapped += (_, e) => { e.Handled = true; if (enabled) Session.SetStyle(null, null, value); };
-                Swallow(chip);
+                TappedEventHandler tap = (_, e) => { e.Handled = true; if (enabled) Session.SetStyle(null, null, value); };
+                chip.Tapped += tap;
+                propsDetach.Add(() => chip.Tapped -= tap);
+                Swallow(chip, propsDetach);
                 PropsItems.Children.Add(chip);
             }
         }
@@ -583,8 +638,10 @@ public sealed partial class ScreenshotOverlay
                 var name = i switch { 0 => Strings.Screenshot_Red, 1 => Strings.Screenshot_Orange, 2 => Strings.Screenshot_Green, 3 => Strings.Screenshot_Blue, 4 => Strings.Screenshot_White, _ => Strings.Screenshot_Black };
                 ToolTipService.SetToolTip(dot, name);
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(dot, name);
-                dot.Tapped += (_, e) => { e.Handled = true; Session.SetStyle(index, null); };
-                Swallow(dot);
+                TappedEventHandler tap = (_, e) => { e.Handled = true; Session.SetStyle(index, null); };
+                dot.Tapped += tap;
+                propsDetach.Add(() => { dot.Tapped -= tap; ToolTipService.SetToolTip(dot, null); });
+                Swallow(dot, propsDetach);
                 PropsItems.Children.Add(dot);
             }
         }
@@ -603,8 +660,10 @@ public sealed partial class ScreenshotOverlay
             Toggle(b, null, level == i, SelectedProto.Background, SelectedProto.BorderBrush, Text1Proto.Foreground);
             ToolTipService.SetToolTip(b, names[i]);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(b, names[i]);
-            b.Tapped += (_, e) => { e.Handled = true; Session.SetStyle(null, index); };
-            Swallow(b);
+            TappedEventHandler tap = (_, e) => { e.Handled = true; Session.SetStyle(null, index); };
+            b.Tapped += tap;
+            propsDetach.Add(() => { b.Tapped -= tap; ToolTipService.SetToolTip(b, null); });
+            Swallow(b, propsDetach);
             PropsItems.Children.Add(b);
         }
         Props.Visibility = Visibility.Visible;
@@ -633,7 +692,8 @@ public sealed partial class ScreenshotOverlay
 
     internal async Task<ScreenshotImage> ComposeAsync(ScreenRect rect, IReadOnlyList<ScreenMark> marks)
     {
-        var image = Monitor.Image;
+        if (released || monitor is not { } m) throw new InvalidOperationException(Strings.Common_TryAgain);
+        var image = m.Image;
         var clip = ClipToScreen(rect);
         int lx = clip.X - bounds.X, ly = clip.Y - bounds.Y, w = clip.Width, h = clip.Height;
         // 宿主保证冻结图和显示器同尺寸（物理像素）；保险起见再夹一次
@@ -652,10 +712,28 @@ public sealed partial class ScreenshotOverlay
             MarksLayer.UpdateLayout();
             var target = new RenderTargetBitmap();
             await target.RenderAsync(MarksLayer, image.Width, image.Height);
-            var buffer = (await target.GetPixelsAsync()).ToArray();
-            int tw = target.PixelWidth, th = target.PixelHeight;
-            double fx = (double)tw / image.Width, fy = (double)th / image.Height;
-            bool exact = tw == image.Width && th == image.Height;
+            var pixelBuffer = await target.GetPixelsAsync();
+            BlendRenderedMarks(pixelBuffer, target.PixelWidth, target.PixelHeight, image.Width, image.Height, lx, ly, w, h, pixels);
+        }
+        for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
+        return new ScreenshotImage(w, h, pixels);
+    }
+
+    // 直接通过 IBufferByteAccess 混合选区内的标注像素，避免 ToArray() 额外分配一整屏 LOH 数组。
+    static unsafe void BlendRenderedMarks(Windows.Storage.Streams.IBuffer pixelBuffer, int tw, int th, int imageWidth, int imageHeight, int lx, int ly, int w, int h, byte[] pixels)
+    {
+        if (tw <= 0 || th <= 0) return;
+        var iid = new Guid("905a0fef-bc53-11df-8c49-001e4fc686da");
+        nint unknown = ((WinRT.IWinRTObject)pixelBuffer).NativeObject.ThisPtr;
+        Marshal.ThrowExceptionForHR(Marshal.QueryInterface(unknown, in iid, out nint access));
+        try
+        {
+            byte* buffer = null;
+            var getBuffer = (delegate* unmanaged[Stdcall]<nint, byte**, int>)(*(nint**)access)[3];
+            Marshal.ThrowExceptionForHR(getBuffer(access, &buffer));
+            if (buffer == null || (long)tw * th * 4 > pixelBuffer.Length) return;
+            double fx = (double)tw / imageWidth, fy = (double)th / imageHeight;
+            bool exact = tw == imageWidth && th == imageHeight;
             for (int y = 0; y < h; y++)
                 for (int x = 0, d = y * w * 4; x < w; x++, d += 4)
                 {
@@ -671,7 +749,6 @@ public sealed partial class ScreenshotOverlay
                     pixels[d + 2] = (byte)Math.Min(255, buffer[s + 2] + pixels[d + 2] * inv / 255);
                 }
         }
-        for (int i = 3; i < pixels.Length; i += 4) pixels[i] = 255;
-        return new ScreenshotImage(w, h, pixels);
+        finally { Marshal.Release(access); }
     }
 }

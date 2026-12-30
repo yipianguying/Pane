@@ -176,6 +176,7 @@ public sealed partial class App
         Ack("exit-armed");
     }
     bool DiagnosticCommand(){
+        if(demo && ScreenshotMemoryCommand())return true;
         if(demo && Take("launcher-edits",out _)){_ = ProbeLauncherEdits();return true;}
         if(demo && Take("dialog-edits",out _)){_ = ProbeDialogEdits();return true;}
         if(demo && Take("arm-panel-exit",out var replay)){PreparePanelExitProbe(replay=="close");return true;}

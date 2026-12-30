@@ -5,6 +5,7 @@
 using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Pane.Localization;
 using Pane.Settings;
@@ -38,6 +39,7 @@ public sealed partial class ScreenshotOverlay
             seg.Children.Add(chip);
         }
         ToolTipService.SetToolTip(seg, Strings.Screenshot_DelaySecondsHint);
+        detach.Add(() => ToolTipService.SetToolTip(seg, null));
         delayItems.Children.Add(seg);
         delayItems.Children.Add(Separator());
         delayItems.Children.Add(BarButton("close", Strings.Screenshot_ExitHint, Session.Close).Button);
@@ -49,9 +51,13 @@ public sealed partial class ScreenshotOverlay
         start.Children.Add(new TextBlock { Text = Strings.Screenshot_DelayStart, Foreground = white, FontSize = 12, FontFamily = Text1Proto.FontFamily, VerticalAlignment = VerticalAlignment.Center });
         start.Children.Add(new TextBlock { Text = "Enter", Foreground = white, Opacity = 0.7, FontSize = 11, FontFamily = Text1Proto.FontFamily, VerticalAlignment = VerticalAlignment.Center });
         var primary = new Border { Height = 32, Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(4, 0, 0, 0), CornerRadius = new CornerRadius(9), Background = (SolidColorBrush)Application.Current.Resources["PaneAccentBrush"], Child = start };
-        primary.PointerEntered += (_, _) => primary.Opacity = 0.9;
-        primary.PointerExited += (_, _) => primary.Opacity = 1;
-        primary.Tapped += (_, e) => { e.Handled = true; Session.StartDelay(); };
+        PointerEventHandler pEnter = (_, _) => primary.Opacity = 0.9;
+        PointerEventHandler pExit = (_, _) => primary.Opacity = 1;
+        TappedEventHandler pTap = (_, e) => { e.Handled = true; Session.StartDelay(); };
+        primary.PointerEntered += pEnter;
+        primary.PointerExited += pExit;
+        primary.Tapped += pTap;
+        detach.Add(() => { primary.PointerEntered -= pEnter; primary.PointerExited -= pExit; primary.Tapped -= pTap; primary.Background = null; });
         Swallow(primary);
         delayItems.Children.Add(primary);
     }

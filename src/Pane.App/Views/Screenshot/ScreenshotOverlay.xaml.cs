@@ -19,8 +19,14 @@ namespace Pane.Views.Screenshot;
 
 public sealed partial class ScreenshotOverlay : UserControl
 {
-    internal readonly ScreenshotSession Session;
-    internal readonly ScreenshotMonitor Monitor;
+    ScreenshotSession? session;
+    ScreenshotMonitor? monitor;
+    internal ScreenshotSession Session => session!;
+    internal ScreenshotMonitor Monitor => monitor!;
+    Action? onLoaded;
+    Action<ScreenshotOverlay>? onUnloaded;
+    bool released;
+    readonly List<Action> detach = [], propsDetach = [], beautyDetach = [], sizeMenuDetach = [], qrDetach = [], editDetach = [];
     readonly ScreenRect bounds;
     readonly double scale;
     readonly double width, height;   // 这块屏的 DIP 尺寸
@@ -45,8 +51,10 @@ public sealed partial class ScreenshotOverlay : UserControl
     ScreenMark? editing;
     bool editingNew;
 
-    WriteableBitmap? mosaicBitmap;
+    SoftwareBitmapSource? mosaicSource;
     byte[]? mosaicPixels;
+    bool mosaicPresenting, mosaicDirty;
+    SoftwareBitmapSource? restoreSource;
     WriteableBitmap? magnifierBitmap;
     byte[]? magnifierPixels;
     int magnifierCell;
@@ -60,10 +68,12 @@ public sealed partial class ScreenshotOverlay : UserControl
     static readonly InputCursor NwseCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeNorthwestSoutheast);
     static readonly InputCursor NeswCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeNortheastSouthwest);
 
-    internal ScreenshotOverlay(ScreenshotSession session, ScreenshotMonitor monitor, bool dark)
+    internal ScreenshotOverlay(ScreenshotSession session, ScreenshotMonitor monitor, bool dark, Action? onLoaded = null, Action<ScreenshotOverlay>? onUnloaded = null)
     {
-        Session = session;
-        Monitor = monitor;
+        this.session = session;
+        this.monitor = monitor;
+        this.onLoaded = onLoaded;
+        this.onUnloaded = onUnloaded;
         bounds = monitor.Bounds;
         scale = monitor.Scale <= 0 ? 1 : monitor.Scale;
         width = bounds.Width / scale;
@@ -83,33 +93,113 @@ public sealed partial class ScreenshotOverlay : UserControl
         Root.PointerPressed += OnPressed;
         Root.PointerMoved += OnMoved;
         Root.PointerReleased += OnReleased;
-        Root.PointerCaptureLost += (_, _) => { middleDown = null; if (drag != DragKind.None) EndDrag(); };
-        Root.PointerExited += (_, _) => { hovering = false; Magnifier.Visibility = Visibility.Collapsed; };
-        Root.PointerEntered += (_, _) => hovering = true;
+        Root.PointerCaptureLost += OnPointerCaptureLost;
+        Root.PointerExited += OnPointerExited;
+        Root.PointerEntered += OnPointerEntered;
         Root.DoubleTapped += OnDoubleTapped;
         KeyDown += OnKey;
         session.Changed += Refresh;
         session.MosaicChanged += RenderMosaic;
-        Loaded += (_, _) =>
-        {
-            // 鼠标在哪块屏，那块先吸附、出放大镜（不等第一次移动）
-            Native.GetCursorPos(out var p);
-            if (bounds.Contains(p.X, p.Y)) { hovering = true; Focus(FocusState.Programmatic); UpdatePointer(p.X, p.Y); }
-            Refresh();
-        };
-        Unloaded += (_, _) => Release();
+        Loaded += OnLoaded;
+        Unloaded += OnUnloaded;
+    }
+
+    void OnPointerCaptureLost(object sender, PointerRoutedEventArgs e) { if (released) return; middleDown = null; if (drag != DragKind.None) EndDrag(); }
+    void OnPointerExited(object sender, PointerRoutedEventArgs e) { if (released) return; hovering = false; Magnifier.Visibility = Visibility.Collapsed; }
+    void OnPointerEntered(object sender, PointerRoutedEventArgs e) { if (!released) hovering = true; }
+    void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        if (released || session == null || monitor == null) return;
+        // 鼠标在哪块屏，那块先吸附、出放大镜（不等第一次移动）
+        Native.GetCursorPos(out var p);
+        if (bounds.Contains(p.X, p.Y)) { hovering = true; Focus(FocusState.Programmatic); UpdatePointer(p.X, p.Y); }
+        Refresh();
+        onLoaded?.Invoke();
+    }
+    void OnUnloaded(object sender, RoutedEventArgs e) => Release();
+
+    static void RunDetach(List<Action> list)
+    {
+        for (int i = list.Count - 1; i >= 0; i--) list[i]();
+        list.Clear();
     }
 
     internal void Release()
     {
-        Session.Changed -= Refresh;
-        Session.MosaicChanged -= RenderMosaic;
+        if (released) return;
+        released = true;
+        var s = session;
+        var unload = onUnloaded;
+        onLoaded = null;
+        onUnloaded = null;
+        if (s != null)
+        {
+            s.Changed -= Refresh;
+            s.MosaicChanged -= RenderMosaic;
+            unload?.Invoke(this);
+        }
         snapQuery?.Cancel();
+        snapQuery?.Dispose();
         snapQuery = null;
-        CancelQr();
-        MosaicImage.Source = MagnifierImage.Source = null;
-        mosaicBitmap = magnifierBitmap = null;
+        ReleaseQr();
+        Root.PointerPressed -= OnPressed;
+        Root.PointerMoved -= OnMoved;
+        Root.PointerReleased -= OnReleased;
+        Root.PointerCaptureLost -= OnPointerCaptureLost;
+        Root.PointerExited -= OnPointerExited;
+        Root.PointerEntered -= OnPointerEntered;
+        Root.DoubleTapped -= OnDoubleTapped;
+        KeyDown -= OnKey;
+        Loaded -= OnLoaded;
+        Unloaded -= OnUnloaded;
+        RunDetach(editDetach);
+        RunDetach(qrDetach);
+        RunDetach(sizeMenuDetach);
+        RunDetach(beautyDetach);
+        RunDetach(propsDetach);
+        RunDetach(detach);
+        RestorePatch.Source = MosaicImage.Source = MagnifierImage.Source = null;
+        mosaicSource?.Dispose();
+        mosaicSource = null;
+        restoreSource?.Dispose();
+        restoreSource = null;
+        mosaicDirty = mosaicPresenting = false;
+        magnifierBitmap = null;
         mosaicPixels = magnifierPixels = null;
+        Bar.Child = null;
+        Bar.Background = Props.Background = SizeMenu.Background = QrChip.Background = Beauty.Background = null;
+        QrChip.Tag = null;
+        BarItems.Children.Clear();
+        PropsItems.Children.Clear();
+        BeautyItems.Children.Clear();
+        BeautyLayer.Children.Clear();
+        SizeMenuItems.Children.Clear();
+        QrItems.Children.Clear();
+        QrFrames.Children.Clear();
+        MarksLayer.Children.Clear();
+        Handles.Children.Clear();
+        HintItems.Children.Clear();
+        MagnifierHint.Children.Clear();
+        EditLayer.Children.Clear();
+        recordItems?.Children.Clear();
+        delayItems?.Children.Clear();
+        Root.Children.Clear();
+        toolButtons.Clear();
+        delayChips.Clear();
+        undoButton = redoButton = liveButton = longShotButton = recordButton = delayButton = null;
+        mp4Chip = gifChip = systemAudioChip = microphoneChip = inputChip = null;
+        inputIcon = systemAudioIcon = microphoneIcon = null;
+        recordItems = delayItems = null;
+        lastHint = null;
+        captureSeparator = null;
+        beautyButton = default;
+        editor = null;
+        editing = null;
+        drawing = moving = movingBase = null;
+        ProtectedCursor = null;
+        Content = null;
+        monitor = null;
+        session = null;
     }
 
     // ---------------- 坐标 ----------------
@@ -131,12 +221,13 @@ public sealed partial class ScreenshotOverlay : UserControl
         return new ScreenRect(x1, y1, x2 - x1, y2 - y1);
     }
 
-    bool IsOwner => Session.Owner == this && Session.Selection != null;
+    bool IsOwner => session is { } s && s.Owner == this && s.Selection != null;
 
     // ---------------- 吸附 ----------------
 
     void UpdatePointer(int x, int y)
     {
+        if (released || session == null || monitor == null) return;
         if (pointer == (x, y)) return;
         pointer = (x, y);
         if (Session.Selection == null) RefreshSnap();
@@ -146,11 +237,12 @@ public sealed partial class ScreenshotOverlay : UserControl
     /// <summary>先用冻结时的窗口表吸到窗口，再等后台查到控件后细化到最内层控件；指在桌面上 = 整块屏；按住 Ctrl 只吸顶层窗口。</summary>
     internal void RefreshSnap()
     {
-        if (Session.Selection != null || !hovering) return;
+        if (released || session is not { } s || s.Selection != null || !hovering) return;
         var (x, y) = pointer;
         snapQuery?.Cancel();
+        snapQuery?.Dispose();
         snapQuery = null;
-        var windows = Session.Frame.WindowsAt(x, y);
+        var windows = s.Frame.WindowsAt(x, y);
         bool windowsOnly = (Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Control) & Windows.UI.Core.CoreVirtualKeyStates.Down) != 0;
         snap = windows.Count == 0 ? bounds : ClipToScreen(windowsOnly ? windows[^1].Bounds : windows[0].Bounds);
         snapWindow = windows.Count == 0 ? 0 : windows[^1].Window;
@@ -159,15 +251,15 @@ public sealed partial class ScreenshotOverlay : UserControl
         if (windows.Count == 0 || windowsOnly) return;
         var query = new CancellationTokenSource();
         snapQuery = query;
-        _ = RefineSnap(x, y, query);
+        _ = RefineSnap(s, x, y, query);
     }
 
-    async Task RefineSnap(int x, int y, CancellationTokenSource query)
+    async Task RefineSnap(ScreenshotSession currentSession, int x, int y, CancellationTokenSource query)
     {
         IReadOnlyList<ScreenshotElement> elements;
-        try { elements = await Session.Frame.ElementsAtAsync(x, y, query.Token); }
+        try { elements = await currentSession.Frame.ElementsAtAsync(x, y, query.Token); }
         catch (Exception) { return; }
-        if (query.IsCancellationRequested || snapQuery != query || Session.Selection != null || pointer != (x, y)) return;
+        if (released || query.IsCancellationRequested || snapQuery != query || session != currentSession || currentSession.Selection != null || pointer != (x, y)) return;
         var inner = elements.Select(e => ClipToScreen(e.Bounds)).FirstOrDefault(r => r.Width >= 4 && r.Height >= 4 && r.Contains(x, y));
         if (inner.Width == 0) return;
         snap = inner;
@@ -187,7 +279,7 @@ public sealed partial class ScreenshotOverlay : UserControl
 
     void OnPressed(object sender, PointerRoutedEventArgs e)
     {
-        if (Session.Finishing) return;
+        if (released || session == null || Session.Finishing) return;
         var point = e.GetCurrentPoint(Root);
         Focus(FocusState.Programmatic);
         if (SizeMenu.Visibility == Visibility.Visible) { HideSizeMenu(); e.Handled = true; return; }
@@ -233,6 +325,7 @@ public sealed partial class ScreenshotOverlay : UserControl
 
     void OnMoved(object sender, PointerRoutedEventArgs e)
     {
+        if (released || session == null) return;
         var position = e.GetCurrentPoint(Root).Position;
         var (px, py) = ToPhysical(position);
         hovering = true;
@@ -305,6 +398,7 @@ public sealed partial class ScreenshotOverlay : UserControl
 
     void OnReleased(object sender, PointerRoutedEventArgs e)
     {
+        if (released || session == null) return;
         if (middleDown is { } at) { MiddleReleased(e, at); return; }
         if (drag == DragKind.None) return;
         bool framed = drag is DragKind.Pending or DragKind.Selecting or DragKind.Moving or DragKind.Resizing;
@@ -348,7 +442,7 @@ public sealed partial class ScreenshotOverlay : UserControl
 
     void OnDoubleTapped(object sender, DoubleTappedRoutedEventArgs e)
     {
-        if (Session.Finishing) return;
+        if (released || session == null || Session.Finishing) return;
         var p = e.GetPosition(Root);
         var (px, py) = ToPhysical(p);
         e.Handled = true;
@@ -536,11 +630,14 @@ public sealed partial class ScreenshotOverlay : UserControl
         var frame = new Border { BorderBrush = (Brush)Application.Current.Resources["PaneAccentBrush"], BorderThickness = new Thickness(1), Padding = new Thickness(4, 2, 4, 2), Child = box };
         Canvas.SetLeft(frame, (mark.X1 - bounds.X) / scale - 1);
         Canvas.SetTop(frame, (mark.Y1 - bounds.Y) / scale - 1);
+        RunDetach(editDetach);
         EditLayer.Children.Clear();
         EditLayer.Children.Add(frame);
         editor = box;
         Session.Notify();
-        box.Loaded += (_, _) => { box.Focus(FocusState.Programmatic); box.SelectionStart = box.Text.Length; };
+        RoutedEventHandler loaded = (_, _) => { box.Focus(FocusState.Programmatic); box.SelectionStart = box.Text.Length; };
+        box.Loaded += loaded;
+        editDetach.Add(() => box.Loaded -= loaded);
     }
 
     internal void CommitText()
@@ -548,6 +645,7 @@ public sealed partial class ScreenshotOverlay : UserControl
         if (editor is not { } box || editing is not { } mark) return;
         editor = null;
         editing = null;
+        RunDetach(editDetach);
         EditLayer.Children.Clear();
         var text = box.Text.Replace("\r\n", "\n").Replace('\r', '\n').TrimEnd();
         if (text.Trim().Length == 0)
@@ -577,6 +675,7 @@ public sealed partial class ScreenshotOverlay : UserControl
 
     void OnKey(object sender, KeyRoutedEventArgs e)
     {
+        if (released || session == null) return;
         if (EditingText)
         {
             // 输入文字时只认 Esc（写完）和 Ctrl+Enter（写完）；其余按键交给输入框
@@ -626,7 +725,7 @@ public sealed partial class ScreenshotOverlay : UserControl
 
     Windows.UI.Color? ColorAt(int x, int y)
     {
-        if (!bounds.Contains(x, y)) return null;
+        if (released || monitor == null || !bounds.Contains(x, y)) return null;
         var image = Monitor.Image;
         int lx = (int)((x - bounds.X) * (double)image.Width / bounds.Width), ly = (int)((y - bounds.Y) * (double)image.Height / bounds.Height);
         if (lx < 0 || ly < 0 || lx >= image.Width || ly >= image.Height) return null;

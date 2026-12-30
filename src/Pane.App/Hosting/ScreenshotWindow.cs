@@ -89,7 +89,10 @@ public sealed class ScreenshotWindow : IPinWindowHost
         if(source!=null) { source.Content=null; source.Dispose(); }
         if(hwnd!=0) { Native.DestroyWindow(hwnd); hwnd=0; }
         Native.UnregisterClassW(className,Native.GetModuleHandleW(null));
-        Closed?.Invoke();
+        var onClosed=Closed;
+        Closed=null;
+        ActiveChanged=null;
+        onClosed?.Invoke();
     }
     public void Resize(int width,int height)
     {

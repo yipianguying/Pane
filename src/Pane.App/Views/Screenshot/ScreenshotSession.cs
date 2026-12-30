@@ -14,7 +14,8 @@ namespace Pane.Views.Screenshot;
 sealed partial class ScreenshotSession
 {
     internal readonly App App;
-    public readonly IScreenshotFrame Frame;
+    IScreenshotFrame? frame;
+    public IScreenshotFrame Frame => frame!;
     public readonly List<ScreenshotOverlay> Overlays = [];
 
     public ScreenshotOverlay? Owner { get; private set; }
@@ -47,9 +48,25 @@ sealed partial class ScreenshotSession
     public ScreenshotSession(App app, IScreenshotFrame frame)
     {
         App = app;
-        Frame = frame;
+        this.frame = frame;
         // 每次截图都从「没选工具」开始；颜色、粗细、马赛克方式记着这次运行里上次用的
         (Color, Level, MosaicBrush) = app.LastScreenshotStyle;
+    }
+
+    internal void Release()
+    {
+        Changed = null;
+        MosaicChanged = null;
+        foreach (var overlay in Overlays.ToArray()) overlay.Release();
+        Overlays.Clear();
+        Owner = null;
+        Marks.Clear();
+        Picked = null;
+        undo.Clear();
+        redo.Clear();
+        Qr = [];
+        QrFor = null;
+        frame = null;
     }
 
     public bool HasMarks => Marks.Count > 0;
@@ -189,9 +206,9 @@ sealed partial class ScreenshotSession
     }
 
     /// <summary>截完（复制 / 保存 / 贴图 / 识别 / 翻译）：记下选区、原图（没打码的）、标注，只在内存里。</summary>
-    void Remember(ScreenshotOverlay owner, ScreenRect rect)
+    void Remember(ScreenshotOverlay owner, ScreenRect rect, byte[]? cleanPixels = null)
     {
-        if (owner.CropFrame(rect) is { } pixels)
+        if ((cleanPixels ?? owner.CropFrame(rect)) is { } pixels)
             App.RememberCapture(new ScreenshotMemo(owner.Bounds, rect, pixels, Copy(Marks), nextNumber));
     }
 
@@ -438,16 +455,20 @@ sealed partial class ScreenshotSession
     /// <summary>合成（截图层还开着时做，标注要从界面画出来），然后关掉截图层，再复制 / 保存 / 贴图。</summary>
     async void Finish(Func<ScreenshotImage, double, Task> then)
     {
-        if (finishing || Owner is not { } owner || Selection is not { } rect || App.Screenshot == null) return;
+        if (finishing || Owner is not { } owner || Selection is not { } rect || App.Screenshot == null || frame == null) return;
         finishing = true;
+        double dpiScale = owner.DpiScale;
         ScreenshotImage image;
         try
         {
             if (owner.EditingText) owner.CommitText();
             Picked = null;
             Notify();
+            // 无标注、无马赛克时合成结果就是未标注的不可变原图，恢复缓存可直接复用像素数组，避免多分配一份整选区大数组。
+            bool canShareMemo = !HasMarks && rect.X >= owner.Bounds.X && rect.Y >= owner.Bounds.Y
+                && rect.Right <= owner.Bounds.Right && rect.Bottom <= owner.Bounds.Bottom;
             image = await owner.ComposeAsync(rect, Marks);
-            Remember(owner, rect);
+            Remember(owner, rect, canShareMemo && image.Width == rect.Width && image.Height == rect.Height ? image.Pixels : null);
         }
         catch (Exception e)
         {
@@ -458,7 +479,7 @@ sealed partial class ScreenshotSession
         App.ScreenshotLater(() =>
         {
             App.CloseScreenshot();
-            _ = then(image, owner.DpiScale);
+            _ = then(image, dpiScale);
         });
     }
 }

@@ -55,7 +55,7 @@ public sealed partial class RecordResultView : UserControl, IPanelView
         if (result.Poster is { } poster)
         {
             var bitmap = new WriteableBitmap(poster.Width, poster.Height);
-            using (var stream = bitmap.PixelBuffer.AsStream()) stream.Write(poster.Pixels);
+            using (var stream = bitmap.PixelBuffer.AsStream()) stream.Write(poster.Pixels, 0, poster.Pixels.Length);
             bitmap.Invalidate();
             Poster.Source = bitmap;
             PosterPlaceholder.Visibility = Visibility.Collapsed;

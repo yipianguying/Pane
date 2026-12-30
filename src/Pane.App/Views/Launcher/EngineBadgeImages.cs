@@ -87,7 +87,7 @@ internal static class EngineBadgeImages
                 crop[d] = (byte)(px[s] * al / 255); crop[d + 1] = (byte)(px[s + 1] * al / 255); crop[d + 2] = (byte)(px[s + 2] * al / 255); crop[d + 3] = (byte)al;
             }
         var bitmap = new WriteableBitmap(cw, ch);
-        using (var output = bitmap.PixelBuffer.AsStream()) await output.WriteAsync(crop);
+        using (var output = bitmap.PixelBuffer.AsStream()) await output.WriteAsync(crop, 0, crop.Length);
         bitmap.Invalidate();
         return new Glyph(bitmap, full);
     }

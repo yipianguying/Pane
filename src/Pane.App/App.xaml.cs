@@ -122,10 +122,11 @@ public sealed partial class App : Application
         if(panel.View is LauncherView or FilesView or AppLibraryView or SuperView)
             panel.Hidden+=(_,_)=>ScheduleIdleCleanup();
     }
-    bool finishingCleanup;
-    void ScheduleIdleCleanup()
+    bool finishingCleanup,compactIdleLoh;
+    void ScheduleIdleCleanup(bool compactLoh=false)
     {
         if(closing)return;
+        if(compactLoh)compactIdleLoh=true;
         if(idleCleanup==null){
             idleCleanup=queue.CreateTimer();
             idleCleanup.IsRepeating=false;
@@ -144,8 +145,20 @@ public sealed partial class App : Application
                     finishingCleanup=true;
                     idleCleanup.Interval=TimeSpan.FromSeconds(2);
                     idleCleanup.Start();
+                    GC.Collect(2,GCCollectionMode.Forced,blocking:false);
+                    return;
                 }
-                GC.Collect(2,GCCollectionMode.Forced,blocking:false);
+                bool compact=compactIdleLoh;
+                compactIdleLoh=false;
+                if(compact){
+                    _ = Task.Run(()=>{
+                        if(closing)return;
+                        System.Runtime.GCSettings.LargeObjectHeapCompactionMode=System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+                        GC.Collect(2,GCCollectionMode.Aggressive,blocking:true,compacting:true);
+                    });
+                }else{
+                    GC.Collect(2,GCCollectionMode.Forced,blocking:false);
+                }
             };
         }
         idleCleanup.Stop();

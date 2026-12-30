@@ -10,15 +10,16 @@ namespace Pane.DesignData;
 
 sealed class ScreenshotSample : IScreenshotFrame
 {
+    readonly List<ScreenshotMonitor> monitors;
     readonly List<(ScreenRect Window, List<ScreenRect> Controls)> windows = [];
-    public IReadOnlyList<ScreenshotMonitor> Monitors { get; }
+    public IReadOnlyList<ScreenshotMonitor> Monitors => monitors;
     /// <summary>主显示器上两块示意窗口（群公告、记事本）的矩形，设计预览摆选区和标注用。</summary>
     public ScreenRect Notice { get; private set; }
     public ScreenRect Notes { get; private set; }
     /// <summary>主显示器上，原型 PNG 的 1 个像素对应多少物理像素。</summary>
     public double Factor { get; private set; } = 1;
 
-    ScreenshotSample(IReadOnlyList<ScreenshotMonitor> monitors) => Monitors = monitors;
+    ScreenshotSample(List<ScreenshotMonitor> monitors) => this.monitors = monitors;
 
     public static async Task<IScreenshotFrame> CreateAsync(string? png, CancellationToken token)
     {
@@ -125,7 +126,7 @@ sealed class ScreenshotSample : IScreenshotFrame
         return [];
     }
 
-    public void Dispose() { }
+    public void Dispose() { monitors.Clear(); windows.Clear(); }
 
     // ---------- 真实显示器的位置和缩放 ----------
 

@@ -262,7 +262,7 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
     static WriteableBitmap Bitmap(ScreenshotImage image)
     {
         var bitmap = new WriteableBitmap(image.Width, image.Height);
-        using (var stream = bitmap.PixelBuffer.AsStream()) stream.Write(image.Pixels);
+        using (var stream = bitmap.PixelBuffer.AsStream()) stream.Write(image.Pixels, 0, image.Pixels.Length);
         bitmap.Invalidate();
         return bitmap;
     }

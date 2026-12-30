@@ -50,7 +50,7 @@ public sealed partial class App
 
     internal void PinGone(IPinTarget pin)
     {
-        if (pinTargets.Remove(pin)) ScheduleIdleCleanup();
+        if (pinTargets.Remove(pin)) ScheduleIdleCleanup(compactLoh: true);
     }
 
     /// <summary>分组、穿透变了：按分组显隐重新判断这一张。</summary>
@@ -85,7 +85,7 @@ public sealed partial class App
     {
         closedPinsTimer?.Stop();
         closedPins = null;
-        ScheduleIdleCleanup();
+        ScheduleIdleCleanup(compactLoh: true);
     }
 
     // ---------------- 集中管理（右键菜单、托盘、热键） ----------------
@@ -283,7 +283,7 @@ public sealed partial class App
         if (lastCaptureTimer == null)
         {
             lastCaptureTimer = new DispatcherTimer { Interval = ClosedPinsKeep };
-            lastCaptureTimer.Tick += (_, _) => { lastCaptureTimer.Stop(); lastCapture = null; ScheduleIdleCleanup(); };
+            lastCaptureTimer.Tick += (_, _) => { lastCaptureTimer.Stop(); lastCapture = null; ScheduleIdleCleanup(compactLoh: true); };
         }
         lastCaptureTimer.Stop();
         lastCaptureTimer.Start();

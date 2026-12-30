@@ -6,7 +6,8 @@ using Microsoft.UI.Xaml.Media.Imaging;
 using Pane.Contracts;
 using Pane.Hosting;
 using Pane.Services;
-using System.Runtime.InteropServices.WindowsRuntime;
+using System.Runtime.InteropServices;
+using Windows.Graphics.Imaging;
 using Windows.System;
 
 namespace Pane;
@@ -17,6 +18,7 @@ public sealed partial class App
     public IScreenshotService? Screenshot=>screenshot;
     public Func<IScreenshotFrame,ScreenshotMonitor,UIElement>? CreateScreenshotView { get; set; }
     readonly List<ScreenshotWindow> screenshotWindows=[];
+    readonly Dictionary<ScreenshotWindow,Action> screenshotCleanup=[];
     readonly HashSet<ScreenshotWindow> pins=[];
     IScreenshotFrame? screenshotFrame;
     CancellationTokenSource? screenshotSession;
@@ -110,19 +112,32 @@ public sealed partial class App
             ScreenshotWindow? focus=null;
             foreach(var monitor in frame.Monitors)
             {
+                var bitmapSource=new SoftwareBitmapSource();
+                try
+                {
+                    using var software=CreateSoftwareBitmap(monitor.Image);
+                    await bitmapSource.SetBitmapAsync(software);
+                }
+                catch { bitmapSource.Dispose(); throw; }
+                if(session.IsCancellationRequested) { bitmapSource.Dispose(); return; }
                 var host=new ScreenshotWindow(monitor.Bounds,false);
-                screenshotWindows.Add(host);
                 var root=new Grid {IsTabStop=true};
-                var bitmap=new WriteableBitmap(monitor.Image.Width,monitor.Image.Height);
-                using(var buffer=bitmap.PixelBuffer.AsStream()) buffer.Write(monitor.Image.Pixels);
-                bitmap.Invalidate();
-                root.Children.Add(new Image {Source=bitmap,Stretch=Stretch.Fill});
+                var background=new Image {Source=bitmapSource,Stretch=Stretch.Fill};
+                root.Children.Add(background);
                 if(CreateScreenshotView?.Invoke(frame,monitor) is {} controls) root.Children.Add(controls);
-                root.AddHandler(UIElement.KeyDownEvent,new KeyEventHandler((_,e)=>{
+                KeyEventHandler keyHandler=(_,e)=>{
                     if(e.Key==VirtualKey.Escape) {e.Handled=true;CloseScreenshot();}
-                }),false);
+                };
+                root.AddHandler(UIElement.KeyDownEvent,keyHandler,false);
+                screenshotWindows.Add(host);
+                screenshotCleanup[host]=()=>{
+                    background.Source=null;
+                    bitmapSource.Dispose();
+                    root.RemoveHandler(UIElement.KeyDownEvent,keyHandler);
+                    root.Children.Clear();
+                };
                 host.SetContent(root);
-                host.Closed+=()=>{screenshotWindows.Remove(host);CloseScreenshot();};
+                host.Closed+=()=>{DetachScreenshotHost(host);screenshotWindows.Remove(host);CloseScreenshot();};
                 if(monitor.Bounds.Contains(point.X,point.Y)) focus=host;
             }
             foreach(var host in screenshotWindows) if(host!=focus) host.Show(false);
@@ -133,6 +148,49 @@ public sealed partial class App
         catch(OperationCanceledException) when(session.IsCancellationRequested) { }
         catch(Exception error) { ReportFailure(Pane.Localization.Strings.Screenshot_Title,error); }   // 提示写「截图失败：原因」
         finally { if(screenshotSession==session) CloseScreenshot(); }
+    }
+
+    // 直接写入 SoftwareBitmap 原生缓冲，避免 Pixels.AsBuffer() 产生包裹托管大数组的 WinRT CCW 延迟释放。
+    internal static unsafe SoftwareBitmap CreateSoftwareBitmap(ScreenshotImage image) => CreateSoftwareBitmap(image.Width,image.Height,image.Pixels);
+
+    internal static unsafe SoftwareBitmap CreateSoftwareBitmap(int width,int height,byte[] pixels,BitmapAlphaMode alphaMode=BitmapAlphaMode.Ignore)
+    {
+        var software=new SoftwareBitmap(BitmapPixelFormat.Bgra8,width,height,alphaMode);
+        try
+        {
+            using var buffer=software.LockBuffer(BitmapBufferAccessMode.Write);
+            using var reference=buffer.CreateReference();
+            var plane=buffer.GetPlaneDescription(0);
+            var iid=new Guid("5B0D3235-4DBA-4D44-865E-8F1D0E4FD04D");
+            nint unknown=((WinRT.IWinRTObject)reference).NativeObject.ThisPtr;
+            Marshal.ThrowExceptionForHR(Marshal.QueryInterface(unknown,in iid,out nint access));
+            try
+            {
+                byte* dest=null;
+                uint capacity=0;
+                var getBuffer=(delegate* unmanaged[Stdcall]<nint,byte**,uint*,int>)(*(nint**)access)[3];
+                Marshal.ThrowExceptionForHR(getBuffer(access,&dest,&capacity));
+                int rowBytes=checked(width*4);
+                long needed=(long)plane.StartIndex+(long)(height-1)*plane.Stride+rowBytes;
+                if(dest==null || needed>capacity) throw new InvalidOperationException("位图缓冲区大小不足");
+                fixed(byte* src=pixels)
+                {
+                    if(plane.StartIndex==0 && plane.Stride==rowBytes)
+                        Buffer.MemoryCopy(src,dest,capacity,(long)rowBytes*height);
+                    else
+                        for(int y=0;y<height;y++)
+                            Buffer.MemoryCopy(src+(long)y*rowBytes,dest+plane.StartIndex+(long)y*plane.Stride,rowBytes,rowBytes);
+                }
+            }
+            finally { Marshal.Release(access); }
+            return software;
+        }
+        catch { software.Dispose(); throw; }
+    }
+
+    void DetachScreenshotHost(ScreenshotWindow host)
+    {
+        if(screenshotCleanup.Remove(host,out var cleanup)) cleanup();
     }
 
     public void CloseScreenshot()
@@ -146,15 +204,21 @@ public sealed partial class App
             if(screenshotUi is { } ui)
             {
                 screenshotUi=null;
-                foreach(var overlay in ui.Overlays) overlay.Release();
+                ui.Release();
             }
-            foreach(var host in screenshotWindows.ToArray()) host.Close();
+            foreach(var host in screenshotWindows.ToArray())
+            {
+                DetachScreenshotHost(host);
+                host.Close();
+            }
             screenshotWindows.Clear();
+            foreach(var cleanup in screenshotCleanup.Values.ToArray()) cleanup();
+            screenshotCleanup.Clear();
             screenshotFrame?.Dispose();
             screenshotFrame=null;
             if(screenshot!=null) screenshot.OverlayActive=false;
             if(closing) return;
-            ScheduleIdleCleanup();
+            ScheduleIdleCleanup(compactLoh:true);
             RefreshShortcutSuspension();
             gestureService?.SetRecognitionEnabled(gestureModule);
             ApplySuperSettings();
