@@ -47,7 +47,7 @@ static partial class Program
             Check(result.Items.Count(i=>i.Group==Pane.Contracts.LauncherGroups.Applications)==2&&!service.Indexing.IsCompleted,"second startup searchable before rebuild");
             Console.WriteLine($"cached firstSearchMs={timer.Elapsed.TotalMilliseconds:F3};indexPending={!service.Indexing.IsCompleted}");
         }
-        Check(PinyinTable.Loads==loads+2,"settings and extra commands load their existing pinyin tables");
+        Check(PinyinTable.Loads==1,"系统设置、额外命令和应用索引共用拼音表");
         string target=Path.Combine(directory,"fixture.exe"),cache=Path.Combine(directory,"launcher-icons");Directory.CreateDirectory(cache);File.WriteAllText(target,"v1");
         int extracts=0;int Extract(string path){extracts++;File.WriteAllText(path,File.ReadAllText(target));return 1;}
         string old=IconCache.Key("same-app",target),oldPath=IconCache.GetOrCreate(cache,old,Extract,out _)!;

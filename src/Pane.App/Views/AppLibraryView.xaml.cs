@@ -326,7 +326,7 @@ public sealed partial class AppLibraryView : UserControl, IPanelView, IPanelFirs
         return c is >= 'A' and <= 'Z' ? c : '#';
     }
 
-    // 文件夹名的排序键：同应用，中文按拼音（索引同一张拼音表；只在有非 ASCII 字时才读表，收起面板就放掉）
+    // 文件夹名和应用共用拼音表，仅对非 ASCII 名称计算拼音排序键。
     string FolderKey(string name)
     {
         if (folderKeys.TryGetValue(name, out var key)) return key;

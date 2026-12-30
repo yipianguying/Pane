@@ -50,7 +50,7 @@ internal sealed class ApplicationSource(ILauncherExecutor executor,Action<string
         token.ThrowIfCancellationRequested();
         if(c.Query.Length==0){
             var home=c.Snapshot.Apps.Where(a=>!c.Hidden(a.Id)&&c.Usage.ContainsKey(a.Id)).OrderByDescending(a=>c.Usage[a.Id].LastUsed).Take(Limit(c)).Select(a=>Item(a,LauncherGroups.Recent)).ToList();
-            var byId=c.Snapshot.Apps.ToDictionary(a=>a.Id);var pinned=new HashSet<string>();foreach(var id in c.Settings.PinnedApps){
+            var byId=c.Snapshot.ById;var pinned=new HashSet<string>();foreach(var id in c.Settings.PinnedApps){
                 var item = byId.TryGetValue(c.Snapshot.Aliases.GetValueOrDefault(id,id),out var app)
                     ? Item(app,LauncherGroups.Pinned) : c.ResolveCommand?.Invoke(id);
                 if(item!=null && pinned.Add(item.Id))home.Add(item with { Group=LauncherGroups.Pinned });

@@ -20,7 +20,9 @@ public sealed partial class App
         } catch(Exception ex) { System.Diagnostics.Trace.WriteLine(ex); }
     }
     void AppIndexChanged(object? sender,EventArgs args) => queue.TryEnqueue(()=>{
-        if(ReferenceEquals(sender,launcherSearch)&&Store.Current.Launcher.AppHotkeys.Length>0){shell?.Apply(ModuleShellSettings());RefreshMouse();}
+        if(!ReferenceEquals(sender,launcherSearch))return;
+        ScheduleIdleCleanup();
+        if(Store.Current.Launcher.AppHotkeys.Length>0){shell?.Apply(ModuleShellSettings());RefreshMouse();}
     });
     public IModuleCatalog Modules { get; private set; } = null!;
     readonly ClipboardBridge clipboardBridge = new();

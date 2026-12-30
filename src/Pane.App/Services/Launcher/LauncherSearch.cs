@@ -13,6 +13,9 @@ internal sealed record LauncherSnapshot(IndexedApp[] Apps,SearchEntry[] Favorite
     public static readonly LauncherSnapshot Empty=new([],[],[]);
     public string? IconSettingsKey {get;init;}
     public Dictionary<string,string> Aliases {get;init;}=[];
+    // 快照切换后旧字典随应用数组回收。首页、局部结果和完整结果复用同一份查找表。
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IndexedApp[],Dictionary<string,IndexedApp>> tables=new();
+    internal Dictionary<string,IndexedApp> ById => tables.GetValue(Apps,static apps=>apps.ToDictionary(a=>a.Id));
 }
 internal sealed partial class LauncherSearch:IAppLauncher,ILauncherItemActions,ILauncherSearch,ILauncherAttachmentActions,IAppIconCatalog,IDisposable
 {
@@ -195,21 +198,11 @@ internal sealed partial class LauncherSearch:IAppLauncher,ILauncherItemActions,I
         };
         return section == null || settings.SectionMode(section) != LauncherSectionMode.Hidden;
     }
-    // 每次按键的局部结果和完整结果各要用一次按 Id 查应用的字典；快照不变时复用同一份，不再每键重建几百项。
-    sealed record AppTable(LauncherSnapshot Snapshot, Dictionary<string,IndexedApp> Apps);
-    volatile AppTable? lookup;
-    Dictionary<string,IndexedApp> AppLookup(LauncherSnapshot snapshot){
-        var cached=lookup;
-        if(cached!=null && ReferenceEquals(cached.Snapshot,snapshot))return cached.Apps;
-        var table=snapshot.Apps.ToDictionary(a=>a.Id);
-        lookup=new(snapshot,table);
-        return table;
-    }
     async Task<LauncherResult> Result(IReadOnlyList<LauncherItem>[] groups, SourceContext context, SelectionBatch batch, CancellationToken token)
     {
         var rows=groups.SelectMany(g=>g).Where(item=>store.Current.Clipboard.Enabled||item.Id!="command:clipboard").ToArray();
         bool dark=Pane.Services.Icons.IconTheme.IsDark(store.Current.General.Theme);
-        var apps=AppLookup(context.Snapshot);
+        var apps=context.Snapshot.ById;
         if(context.Snapshot.IconSettingsKey==lastIcons)
             for(int i=0;i<rows.Length;i++)if(apps.TryGetValue(rows[i].Id,out var app)){var path=dark?app.DarkIcon:app.LightIcon;if(path!=null&&File.Exists(path))rows[i]=rows[i] with{Icon=new("app",path)};}
         var learned=await ApplyLearningAsync(rows,batch,context,token).ConfigureAwait(false);

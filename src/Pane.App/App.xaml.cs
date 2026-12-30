@@ -148,7 +148,10 @@ public sealed partial class App : Application
                     GC.Collect(2,GCCollectionMode.Forced,blocking:false);
                     return;
                 }
-                bool compact=compactIdleLoh;
+                // 启动或索引重建后若仍有大块空闲堆页，沿用截图的空闲整理路径。
+                // 仅在面板收起且首轮后台回收结束后判断，不在搜索或文件遍历中强制回收。
+                bool compact=compactIdleLoh || (localIndex?.Scanning!=true &&
+                    GC.GetGCMemoryInfo().TotalCommittedBytes-GC.GetTotalMemory(false)>=12L*1024*1024);
                 compactIdleLoh=false;
                 if(compact){
                     _ = Task.Run(()=>{

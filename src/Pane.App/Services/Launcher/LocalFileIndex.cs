@@ -16,6 +16,8 @@ internal sealed partial class LocalFileIndex : ILauncherFiles, IFileSearchStatus
     int generation;
     // 查询已由 readers 串行化。只缓存最近六个词的命中块位置，缩小搜索时可跳过无关磁盘块。
     readonly List<(int Generation,string Word,List<long> Blocks)> prefixes = [];
+    // 读取已串行化，固定复用一块缓冲，避免不同工作线程分别在数组池中留下大块内存。
+    byte[]? readBuffer;
     public FileSearchState State => available || Volatile.Read(ref published) > 0 ? FileSearchState.Ready :
         failed ? FileSearchState.Unsupported : FileSearchState.NotRunning;
     public string Version => string.Format(failed ? Strings.Index_Failed : scanning ? Strings.Index_Building :
@@ -155,6 +157,7 @@ internal sealed partial class LocalFileIndex : ILauncherFiles, IFileSearchStatus
             available = true;
             published = 0;
             current = next!;
+            snapshotChanges = new();
             dirty = true;
             next = null;
         }
@@ -218,7 +221,8 @@ internal sealed partial class LocalFileIndex : ILauncherFiles, IFileSearchStatus
             string? word = search.Prefix;
             var candidates = word == null ? null : prefixes.Where(p => p.Generation == version &&
                 word.StartsWith(p.Word,StringComparison.OrdinalIgnoreCase)).OrderBy(p => p.Blocks.Count).FirstOrDefault().Blocks;
-            var hits = FileIndexStorage.Read(reader,search,token,length,candidates);
+            readBuffer ??= new byte[FileIndexStorage.BlockSize];
+            var hits = FileIndexStorage.Read(reader,readBuffer,search,token,length,candidates);
             if (hits != null && word != null)
             {
                 prefixes.RemoveAll(p => p.Generation != version || p.Word.Equals(word,StringComparison.OrdinalIgnoreCase));

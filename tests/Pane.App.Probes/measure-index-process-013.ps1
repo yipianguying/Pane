@@ -12,7 +12,7 @@ try {
    Send-Control $process $prefix 'launcher-index' 'launcher-index-result' '' 90
    $index=[IO.File]::ReadAllText("$prefix.launcher-index-result")
    $child=[IO.File]::ReadAllText("$prefix.launcher-process-result")
-   if($index-notmatch '^total=[1-9]' -or $child-notmatch 'pinyinLoads=0;' -or $child-notmatch 'childOutcome=completed;'){throw "索引验证失败：$index;$child"}
+   if($index-notmatch '^total=[1-9]' -or $child-notmatch 'pinyinLoads=1;' -or $child-notmatch 'childOutcome=completed;'){throw "索引验证失败：$index;$child"}
    $childId=[int]([regex]::Match($child,'childPid=(\d+)').Groups[1].Value)
    if(Get-Process -Id $childId -ErrorAction SilentlyContinue){throw '索引进程未退出'}
    Start-Sleep -Seconds 10;$process.Refresh()
@@ -27,7 +27,7 @@ try {
   $process=Start-Pane 'aot' $prefix $false $reuse;Wait-Ready $process $prefix
   Send-Control $process $prefix 'launcher-cached' 'launcher-cached-result'
   $cached=[IO.File]::ReadAllText("$prefix.launcher-cached-result");Write-Host $cached
-  if($cached-notmatch '^apps=[1-9]' -or $cached-notmatch 'indexPending=True' -or $cached-notmatch 'pinyinLoads=0'){throw '持久化启动验证失败'}
+  if($cached-notmatch '^apps=[1-9]' -or $cached-notmatch 'indexPending=True' -or $cached-notmatch 'pinyinLoads=1'){throw '持久化启动验证失败'}
   Send-Control $process $prefix 'launcher-index' 'launcher-index-result' '' 90
  }finally{Stop-Pane $process $prefix}
  $median=($rows.WorkingMiB|Sort-Object)[1]

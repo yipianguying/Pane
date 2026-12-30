@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.IO.Enumeration;
 using System.Runtime.InteropServices;
 
@@ -7,7 +6,7 @@ namespace Pane.Services.Launcher;
 // Windows 小端。每块独立，父路径只写一次。读写各用一块缓冲，不把索引映射到常驻工作集。
 internal static class FileIndexStorage
 {
-    const int BlockSize = 256 * 1024;
+    internal const int BlockSize = 256 * 1024;
     const int Magic = 0x31464E50; // PNF1
     const int Header = 24;
 
@@ -143,55 +142,50 @@ internal static class FileIndexStorage
         catch { stream.Dispose(); throw; }
     }
 
-    internal static List<long>? Read(FileStream stream, FileIndexQuery query, CancellationToken token, long? published, List<long>? candidates)
+    internal static List<long>? Read(FileStream stream, byte[] buffer, FileIndexQuery query, CancellationToken token, long? published, List<long>? candidates)
     {
         uint mask = query.Mask;
         List<long>? hits = published == null && query.Prefix != null ? new() : null;
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(BlockSize);
-        try
+        long end = published ?? stream.Length - 12;
+        Span<byte> size = stackalloc byte[4];
+        int cursor = 0;
+        while (candidates != null ? cursor < candidates.Count : stream.Position < end)
         {
-            long end = published ?? stream.Length - 12;
-            Span<byte> size = stackalloc byte[4];
-            int cursor = 0;
-            while (candidates != null ? cursor < candidates.Count : stream.Position < end)
+            token.ThrowIfCancellationRequested();
+            if (candidates != null) stream.Position = candidates[cursor++];
+            long start = stream.Position;
+            query.BlockMatched = false;
+            stream.ReadExactly(size);
+            int length = BitConverter.ToInt32(size);
+            if (length <= 0 || length > BlockSize || stream.Position + length > end) throw new InvalidDataException();
+            var block = buffer.AsSpan(0, length);
+            stream.ReadExactly(block);
+            ReadOnlySpan<char> directory = default;
+            while (!block.IsEmpty)
             {
-                token.ThrowIfCancellationRequested();
-                if (candidates != null) stream.Position = candidates[cursor++];
-                long start = stream.Position;
-                query.BlockMatched = false;
-                stream.ReadExactly(size);
-                int length = BitConverter.ToInt32(size);
-                if (length <= 0 || length > BlockSize || stream.Position + length > end) throw new InvalidDataException();
-                var block = buffer.AsSpan(0, length);
-                stream.ReadExactly(block);
-                ReadOnlySpan<char> directory = default;
-                while (!block.IsEmpty)
+                if (block.Length < 4) throw new InvalidDataException();
+                int n = BitConverter.ToInt32(block);
+                if (n is 0 or < -32767 or > 32767) throw new InvalidDataException();
+                if (n < 0)
                 {
-                    if (block.Length < 4) throw new InvalidDataException();
-                    int n = BitConverter.ToInt32(block);
-                    if (n is 0 or < -32767 or > 32767) throw new InvalidDataException();
-                    if (n < 0)
-                    {
-                        if (4 - n * 2 > block.Length) throw new InvalidDataException();
-                        directory = MemoryMarshal.Cast<byte, char>(block.Slice(4, -n * 2));
-                        block = block[(4 - n * 2)..];
-                        continue;
-                    }
-                    int bytes = Header + n * 2;
-                    if (directory.IsEmpty || bytes > block.Length) throw new InvalidDataException();
-                    if ((BitConverter.ToUInt32(block[4..]) & mask) == mask)
-                        query.Indexed(directory, MemoryMarshal.Cast<byte, char>(block.Slice(Header, n * 2)),
-                            BitConverter.ToInt64(block[8..]), BitConverter.ToInt64(block[16..]));
-                    block = block[bytes..];
+                    if (4 - n * 2 > block.Length) throw new InvalidDataException();
+                    directory = MemoryMarshal.Cast<byte, char>(block.Slice(4, -n * 2));
+                    block = block[(4 - n * 2)..];
+                    continue;
                 }
-                if (hits != null && query.BlockMatched)
-                {
-                    if (hits.Count < 1024) hits.Add(start);
-                    else hits = null;
-                }
+                int bytes = Header + n * 2;
+                if (directory.IsEmpty || bytes > block.Length) throw new InvalidDataException();
+                if ((BitConverter.ToUInt32(block[4..]) & mask) == mask)
+                    query.Indexed(directory, MemoryMarshal.Cast<byte, char>(block.Slice(Header, n * 2)),
+                        BitConverter.ToInt64(block[8..]), BitConverter.ToInt64(block[16..]));
+                block = block[bytes..];
             }
-            return hits;
+            if (hits != null && query.BlockMatched)
+            {
+                if (hits.Count < 1024) hits.Add(start);
+                else hits = null;
+            }
         }
-        finally { ArrayPool<byte>.Shared.Return(buffer); }
+        return hits;
     }
 }

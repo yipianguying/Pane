@@ -22,7 +22,13 @@ public sealed partial class App
             !Store.DirectoryPath.StartsWith(@"C:\",StringComparison.OrdinalIgnoreCase))
             root = Store.DirectoryPath;
         var scope = Pane.Settings.WindowsMachine.Key(Environment.MachineName + "/" + Environment.UserDomainName + "/" + Environment.UserName)[..16];
-        return localIndex = new(Path.Combine(root,"Pane","file-index",scope), () => launcherSearch?.SearchMemory);
+        localIndex = new(Path.Combine(root,"Pane","file-index",scope), () => launcherSearch?.SearchMemory);
+        localIndex.Changed += (sender,_) =>
+        {
+            if (sender is LocalFileIndex { Scanning: false })
+                queue.TryEnqueue(() => ScheduleIdleCleanup());
+        };
+        return localIndex;
     }
     AppLibraryService? library;
     public IAppLibrary? AppLibrary => library;

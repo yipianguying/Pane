@@ -21,6 +21,7 @@ static partial class Program
         if(args is ["--benchmark-local-index",var cache]){await IndexBenchmark(cache);return;}
         if(args.Contains("--local-index")){await LocalIndexTests();return;}
         if(args.Contains("--scoop-cursor")){await ScoopCursorTests();return;}
+        if(args.Contains("--match-memory")){MatchMemoryTests();return;}
         if(args.Contains("--edit-burst")){await EditBurstTests();return;}
         if(args.Contains("--terminal-colors")){TerminalColorTests();return;}
         if(args.Contains("--196")){await AppLibrary196Tests();return;}
@@ -126,6 +127,7 @@ static partial class Program
         var timings=new List<double>();for(int i=0;i<100;i++){var timer=Stopwatch.StartNew();await perf.SearchAsync(queries[i%queries.Length],default);timings.Add(timer.Elapsed.TotalMilliseconds);}
         timings.Sort();Console.WriteLine($"search apps=1000 samples=100 medianMs={timings[50]:F4} maxMs={timings[^1]:F4}");Check(timings[^1]<=15,"1000 app latency");
         Console.WriteLine($"PASS original launcher assertions={checks}");
+        MatchMemoryTests();
         await EditBurstTests();
         await LocalIndexTests();
         await SourceTests();await IndexTests();await IconTests();await ActionTests();await Deduplication053Tests();await Deduplication063Tests();await Portable057Tests();await Remember076Tests();

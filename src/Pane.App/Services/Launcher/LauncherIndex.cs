@@ -24,6 +24,9 @@ internal static class IndexStorage
     internal const int Version=4;
     public static PersistedIndex Read(string path){
         using var stream=File.OpenRead(path);
+        return Read(stream);
+    }
+    internal static PersistedIndex Read(Stream stream){
         var value=JsonSerializer.Deserialize(stream,IndexJson.Default.PersistedIndex);
         if(value is not {Version:Version,Snapshot:not null,Metrics:not null}||value.Snapshot.Apps==null||value.Snapshot.Favorites==null||value.Snapshot.Commands==null)throw new InvalidDataException("索引格式不兼容"); // 不翻译：日志异常
         return value;
@@ -85,14 +88,31 @@ internal sealed class ProcessLauncherIndex(string directory,string? executable=n
     public string Outcome {get;private set;}="none";
     public Func<PortableEntry[]> PortableProvider {get;set;}=()=>[];
     public Func<IconSettings> IconSettingsProvider {get;set;}=()=>new();
-    public event Action<PersistedIndex>? OriginalsReady;
+    public event Action<string>? OriginalsReady;
     string ResultPath=>Path.Combine(directory,"launcher-index.json");
     public PersistedIndex? Load(){
         if(!File.Exists(ResultPath))return null;
-        // 旧版快照正常失效，由宿主安排重建，不作为索引错误报告。
-        using(var document=JsonDocument.Parse(File.ReadAllText(ResultPath)))
-            if(document.RootElement.TryGetProperty("Version",out var version)&&version.TryGetInt32(out int number)&&number!=IndexStorage.Version)return null;
-        return IndexStorage.Read(ResultPath);
+        // 写入时版本位于首字段，正常启动只读一个短前缀，避免把整个快照再转成字符串和文档树。
+        using var stream=File.OpenRead(ResultPath);
+        Span<byte> prefix=stackalloc byte[128];
+        int count=stream.ReadAtLeast(prefix,prefix.Length,throwOnEndOfStream:false);
+        var header=prefix[..count];
+        if(header.StartsWith(System.Text.Encoding.UTF8.Preamble))header=header[3..];
+        var reader=new Utf8JsonReader(header,isFinalBlock:false,state:default);
+        if(reader.Read() && reader.TokenType==JsonTokenType.StartObject &&
+           reader.Read() && reader.TokenType==JsonTokenType.PropertyName && reader.ValueTextEquals("Version"u8) &&
+           reader.Read() && reader.TokenType==JsonTokenType.Number && reader.TryGetInt32(out int number))
+        {
+            if(number!=IndexStorage.Version)return null;
+        }
+        else
+        {
+            stream.Position=0;
+            using var document=JsonDocument.Parse(stream);
+            if(document.RootElement.TryGetProperty("Version",out var version)&&version.TryGetInt32(out number)&&number!=IndexStorage.Version)return null;
+        }
+        stream.Position=0;
+        return IndexStorage.Read(stream);
     }
     public async Task<PersistedIndex> BuildAsync(FavoriteEntry[] favorites,CancellationToken token){
         await gate.WaitAsync(token).ConfigureAwait(false);
@@ -113,7 +133,7 @@ internal sealed class ProcessLauncherIndex(string directory,string? executable=n
                 var exited=child.WaitForExitAsync();bool originalsPublished=false;
                 while(!child.HasExited){
                     SamplePeak(child);
-                    if(!originalsPublished&&File.Exists(candidate+".raw")){OriginalsReady?.Invoke(IndexStorage.Read(candidate+".raw"));originalsPublished=true;}
+                    if(!originalsPublished&&File.Exists(candidate+".raw")){OriginalsReady?.Invoke(candidate+".raw");originalsPublished=true;}
                     await Task.WhenAny(exited,Task.Delay(20,deadline.Token)).ConfigureAwait(false);
                     deadline.Token.ThrowIfCancellationRequested();
                 }

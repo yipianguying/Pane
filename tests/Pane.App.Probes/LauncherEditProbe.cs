@@ -79,7 +79,10 @@ namespace Pane.Views
             var samples = new List<double>();
             for (int i = 0; i < 10; i++)
             {
-                foreach (var text in new[] { "f", "fa", "fad", "fadf", "fad", "fa", "f", "" })
+                string[] edits = i % 2 == 0
+                    ? ["f", "fa", "fad", "fadf", "fad", "fa", "f", ""]
+                    : ["你", "你好", "你好世", "你好世界", "你好世", "你好", "你", ""];
+                foreach (var text in edits)
                 {
                     var frame = new TaskCompletionSource<double>(TaskCreationOptions.RunContinuationsAsynchronously);
                     var timer = Stopwatch.StartNew();

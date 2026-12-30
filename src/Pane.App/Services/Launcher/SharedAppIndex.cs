@@ -59,9 +59,10 @@ internal sealed class SharedAppIndex : IAppIndex, IDisposable
         }
     }
 
-    void Originals(PersistedIndex value)
+    void Originals(string path)
     {
-        if (Current.Apps.Length == 0) Published?.Invoke(value);
+        // 已有可搜索快照时，无需反序列化随即会被最终图标版本替换的中间结果。
+        if (Current.Apps.Length == 0) Published?.Invoke(IndexStorage.Read(path));
     }
 
     public void Refresh(bool invalidate = false, bool onOpen = false)
