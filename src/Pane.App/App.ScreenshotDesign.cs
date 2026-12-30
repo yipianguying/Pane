@@ -19,7 +19,6 @@ public sealed partial class App
     string? designScreenshot;
     bool designScreenshotApplied;
     ScreenshotSample? designFrame;
-    ScreenshotPinView? lastPin;
     Func<CancellationToken, Task<IScreenshotFrame>>? DesignFreeze;
 
     void DesignScreenshot()
@@ -148,8 +147,12 @@ public sealed partial class App
             if (state is "pin" or "pin-menu")
             {
                 session.Pin();
-                for (int i = 0; i < 40 && lastPin == null; i++) await Task.Delay(50);
-                if (state == "pin-menu" && lastPin != null) { await Task.Delay(300); ShowPinMenu(lastPin, X(1200), Y(700)); }
+                for (int i = 0; i < 40 && !pinTargets.OfType<ScreenshotPinView>().Any(); i++) await Task.Delay(50);
+                if (state == "pin-menu")
+                {
+                    await Task.Delay(300);
+                    if (pinTargets.OfType<ScreenshotPinView>().LastOrDefault() is { } pin) ShowPinMenu(pin, X(1200), Y(700));
+                }
             }
         }
         if (Environment.GetEnvironmentVariable("PANE_DESIGN_SHOT") is { Length: > 0 } shot) await DesignShot(shot);

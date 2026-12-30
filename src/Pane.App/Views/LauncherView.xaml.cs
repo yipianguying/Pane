@@ -293,6 +293,24 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         ExitAi();
     }
 
+    // 只在面板收起并空闲后清掉旧行，保留输入及 homeResult，呼出时仍能同步展示首页。
+    internal void ReleaseIdleContent()
+    {
+        Card.ReleaseIdleContent();
+        cardRequest = null;
+        if (lastResult == null && rows.Count == 0) return;
+        Disarm();
+        highlight.Hide();
+        Sections.ItemsSource = null;
+        rows = [];
+        sections = [];
+        drawn = lastResult = null;
+        drawnQuery = "";
+        selected = -1;
+        UpdateFoot();
+        ResultsArea.Visibility = Foot.Visibility = Visibility.Collapsed;
+    }
+
     // ---------------- 附件 ----------------
 
     void SetAttachment(ClipEntry? entry, bool animate = true)

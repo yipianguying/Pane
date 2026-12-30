@@ -108,12 +108,12 @@ public sealed partial class App
         catch (Exception e) { ReportFailure(Strings.Screenshot_Pin, e); }
     }
 
-    void OpenPin(PinContent content, ScreenRect bounds) => OpenScreenshotPin(bounds, host => lastPin = new ScreenshotPinView(this, host, content));
+    void OpenPin(PinContent content, ScreenRect bounds) => OpenScreenshotPin(bounds, host => new ScreenshotPinView(this, host, content));
 
     internal ScreenshotPinView? PinScreenshot(ScreenshotImage image, ScreenRect bounds)
     {
         ScreenshotPinView? view = null;
-        try { OpenScreenshotPin(bounds with { Width = image.Width, Height = image.Height }, host => lastPin = view = new ScreenshotPinView(this, host, image)); }
+        try { OpenScreenshotPin(bounds with { Width = image.Width, Height = image.Height }, host => view = new ScreenshotPinView(this, host, image)); }
         catch (Exception e) { ReportFailure(Strings.Screenshot_Pin, e); }
         return view;
     }

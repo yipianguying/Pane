@@ -43,18 +43,11 @@ public sealed partial class App : Application
     int cycleIndex=-1;
     bool cycleHiding,cycleRecorded;
     public App(){SetupCrashDiagnostics.Attach(this);InitializeComponent();}
-    /// <summary>设置页录热键期间暂停业务热键，应急退出仍可使用。</summary>
-    // 设计（012 补丁跟进）：设置窗口销毁后托管堆很小、GC 迟迟不跑，XAML 元素背后的大块原生内存就一直不释放，
-    // 每开关一次涨几 MiB。关闭后主动回收两次（第二次收掉终结器释放后才变成垃圾的对象）。
-    // 不在界面线程上 WaitForPendingFinalizers：XAML 对象的释放要回到界面线程，等它可能死锁。
-    void ReclaimAfterSettings(){
-        GC.Collect(2,GCCollectionMode.Forced,true);
-        var again=queue.CreateTimer();again.Interval=TimeSpan.FromSeconds(2);again.IsRepeating=false;
-        again.Tick+=(t,_)=>{t.Stop();GC.Collect(2,GCCollectionMode.Forced,true);};again.Start();
-    }
+    void ReclaimAfterSettings() => ScheduleIdleCleanup();
     internal Task WaitForHotkeyRegistration() => Task.WhenAll(shell?.FlushAsync() ?? Task.CompletedTask,
         gestureService?.FlushPolicyAsync() ?? Task.CompletedTask);
     bool recordingHotkey;
+    /// <summary>设置页录热键期间暂停业务热键，应急退出仍可使用。</summary>
     public void SetHotkeysSuspended(bool suspended)
     {
         recordingHotkey=suspended;
@@ -126,25 +119,38 @@ public sealed partial class App : Application
     void WatchFrames(GlassPanel panel)
     {
         panel.TickRequested+=WakeFrames;
-        if(panel.View is LauncherView or FilesView or AppLibraryView)
+        if(panel.View is LauncherView or FilesView or AppLibraryView or SuperView)
             panel.Hidden+=(_,_)=>ScheduleIdleCleanup();
     }
+    bool finishingCleanup;
     void ScheduleIdleCleanup()
     {
         if(closing)return;
         if(idleCleanup==null){
             idleCleanup=queue.CreateTimer();
-            idleCleanup.Interval=TimeSpan.FromSeconds(15);
             idleCleanup.IsRepeating=false;
             idleCleanup.Tick+=(_,_)=>{
-                if(closing||settings?.Shown==true||panels.Values.Any(p=>p.Shown)||secondaries.Values.Any(p=>p.Shown))return;
-                Views.Launcher.LauncherRow.ClearPictures();
-                Views.Files.SystemIcons.ClearPictures();
-                // 让已脱离视图的行及其原生位图在空闲时释放，避免阻塞界面等待终结器。
+                if(closing)return;
+                if(VisualFrames || screenshotSession!=null || recording!=null || longShot!=null){
+                    ScheduleIdleCleanup();
+                    return;
+                }
+                if(!finishingCleanup){
+                    launcherView?.ReleaseIdleContent();
+                    superView?.ReleaseIdleContent();
+                    Views.Launcher.LauncherRow.ClearPictures();
+                    Views.Files.SystemIcons.ClearPictures();
+                    // XAML 终结器会把释放工作排回界面线程，稍后再收一次。连续开关共用一个计时器。
+                    finishingCleanup=true;
+                    idleCleanup.Interval=TimeSpan.FromSeconds(2);
+                    idleCleanup.Start();
+                }
                 GC.Collect(2,GCCollectionMode.Forced,blocking:false);
             };
         }
         idleCleanup.Stop();
+        finishingCleanup=false;
+        idleCleanup.Interval=TimeSpan.FromSeconds(10);
         idleCleanup.Start();
     }
     void WakeFrames(){if(!queue.HasThreadAccess){queue.TryEnqueue(WakeFrames);return;}if(!closing&&timer is {IsRunning:false})timer.Start();}

@@ -205,7 +205,7 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
         ProtectedCursor = InputSystemCursor.Create(InputSystemCursorShape.SizeAll);
         UpdateFrame();
 
-        zoomTimer.Tick += (_, _) => { zoomTimer.Stop(); zoomTag.Opacity = 0; };
+        zoomTimer.Tick += HideZoom;
         host.ActiveChanged += OnActive;
         // 文字卡片的滚动区会把按下标成已处理，所以三个都用 handledEventsToo
         AddHandler(PointerPressedEvent, new PointerEventHandler(OnPressed), true);
@@ -219,14 +219,7 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
         KeyUp += (_, e) => { if (e.Key == VirtualKey.Space) translation?.Peek(false); };
         PointerEntered += (_, _) => { hovering = true; UpdateTranslationChrome(); };
         PointerExited += (_, _) => { hovering = false; UpdateTranslationChrome(); };
-        Unloaded += (_, _) =>
-        {
-            translation?.Cancel();
-            host.ActiveChanged -= OnActive;
-            zoomTimer.Stop();
-            if (animation != null) { animation.Stop(); picture!.Source = null; animation = null; }
-            app.PinGone(this);
-        };
+        host.Closed += Release;
 
         if (memo != null) { zoom = memo.Zoom; Opacity100 = memo.Opacity; Group = memo.Group; }
         // 文字、色卡：宿主先按估计大小建窗，这里按真实大小改；缩放、透明度、分组照恢复的值
@@ -234,6 +227,23 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
         if (Opacity100 < 1) host.SetOpacity(Opacity100);
         UpdateGroup();
         app.RegisterPin(this);
+    }
+
+    void HideZoom(object? sender, object args) { zoomTimer.Stop(); zoomTag.Opacity = 0; }
+
+    // 内容岛销毁时 Unloaded 不一定送达。恢复只需要 PinMemo，不需要窗口和解码位图。
+    void Release()
+    {
+        closing = true;
+        host.Closed -= Release;
+        host.ActiveChanged -= OnActive;
+        app.PinGone(this);
+        zoomTimer.Stop();
+        zoomTimer.Tick -= HideZoom;
+        translation?.Cancel();
+        animation?.Stop();
+        animation = null;
+        if (picture != null) picture.Source = null;
     }
 
     public PinKind Kind => content switch
@@ -269,7 +279,7 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
         catch (Exception)
         {
             // 动图解不开：退回第一帧
-            if (picture != null) picture.Source = Bitmap(Image);
+            if (!closing && picture != null) picture.Source = Bitmap(Image);
         }
     }
 

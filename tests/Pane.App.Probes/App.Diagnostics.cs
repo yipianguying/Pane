@@ -38,12 +38,43 @@ public sealed partial class App
         Walk((ClipboardView)panels["clipboard"].View);
     }
 
-    async Task MemoryAfterGc()
+    // 仅演示实例，使用合成像素，不访问屏幕、剪贴板或真实用户的贴图。
+    async Task ProbePinLifetime()
+    {
+        var result = output + ".memory-pin-result";
+        try
+        {
+            if (PinCount != 0 || CanRestorePins) throw new InvalidOperationException("expected an empty pin list");
+            var pixels = new byte[1920 * 1080 * 4];
+            Array.Fill(pixels, (byte)255);
+            var view = PinScreenshot(new(1920, 1080, pixels), new(0, 0, 1920, 1080))
+                ?? throw new InvalidOperationException("pin failed");
+            trackedRows.Add(("pin", new WeakReference(view)));
+            trackedRows.Add(("pixels", new WeakReference(pixels)));
+            await Task.Delay(250);
+            view.Close();
+            await Task.Delay(250);
+            if (PinCount != 0 || !CanRestorePins) throw new InvalidOperationException("pin close failed");
+            RestorePins();
+            await Task.Delay(250);
+            if (PinCount != 1 || CanRestorePins || pinTargets[0] is not Views.Screenshot.ScreenshotPinView restored
+                || restored.Image.Pixels != pixels) throw new InvalidOperationException("pin restore failed");
+            trackedRows.Add(("restored", new WeakReference(restored)));
+            restored.Close();
+            await Task.Delay(250);
+            if (PinCount != 0 || !CanRestorePins) throw new InvalidOperationException("restored pin close failed");
+            ForgetClosedPins(); // 模拟 10 分钟恢复期结束
+            File.WriteAllText(result, "ok");
+        }
+        catch (Exception e) { File.WriteAllText(result, e.ToString()); }
+    }
+
+    async Task MemoryAfterGc(bool inspectNative = true)
     {
         string Read(string stage)
         {
             var gc = GC.GetGCMemoryInfo();
-            var native = NativeHeapProbe.Read();
+            var native = inspectNative ? NativeHeapProbe.Read() : default;
             var alive = string.Join(";", trackedRows.GroupBy(r => r.Kind)
                 .Select(group => $"{group.Key}={group.Count(r => r.Reference.IsAlive)}/{group.Count()}"));
             return $"{stage}:managed={GC.GetTotalMemory(false)};gcCommitted={gc.TotalCommittedBytes};heap={gc.HeapSizeBytes};nativeBusy={native.Busy};nativeCommitted={native.Committed};gen2={GC.CollectionCount(2)};{alive}";
@@ -170,6 +201,7 @@ public sealed partial class App
         if(Take("launcher-cached",out _)){_ = LauncherCachedProbe();return true;}
         if(Take("empty-island-open",out _)){OpenEmptyIsland();Ack("empty-island-opened");return true;}
         if(Take("empty-island-close",out _)){CloseEmptyIsland();Ack("empty-island-closed");return true;}
+        if(demo && Take("memory-pin",out _)){_ = ProbePinLifetime();return true;}
         if(Take("memory-managed",out _)){
             var managed=GC.GetTotalMemory(false);var gc=GC.GetGCMemoryInfo();var native=NativeHeapProbe.Read();
             File.WriteAllText(output+".memory-managed-result",managed.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -177,7 +209,7 @@ public sealed partial class App
         }
         // 剪贴板反复呼出（2.0 性能修复）：打开时登记行数据和行容器的弱引用，收起后 memory-gc 强制回收再数还活着几个
         if(Take("clip-track",out _)){TrackClipboardRows();Ack("clip-tracked");return true;}
-        if(Take("memory-gc",out _)){_ = MemoryAfterGc();return true;}
+        if(Take("memory-gc",out var scope)){_ = MemoryAfterGc(scope != "managed");return true;}
         if(Take("super-test",out _)){_ = SuperProbe();return true;}
         if(Take("settings-section",out var section)){SelectSettingsSection(int.Parse(section));pendingAck="section-shown";return true;}
         if(Take("hotkeys-suspend",out var suspend)){SetHotkeysSuspended(bool.Parse(suspend));Ack("hotkeys-requested");return true;}

@@ -143,12 +143,18 @@ public sealed partial class App
         {
             screenshotSession.Cancel();
             screenshotSession=null;
+            if(screenshotUi is { } ui)
+            {
+                screenshotUi=null;
+                foreach(var overlay in ui.Overlays) overlay.Release();
+            }
             foreach(var host in screenshotWindows.ToArray()) host.Close();
             screenshotWindows.Clear();
             screenshotFrame?.Dispose();
             screenshotFrame=null;
             if(screenshot!=null) screenshot.OverlayActive=false;
             if(closing) return;
+            ScheduleIdleCleanup();
             RefreshShortcutSuspension();
             gestureService?.SetRecognitionEnabled(gestureModule);
             ApplySuperSettings();

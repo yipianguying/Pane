@@ -110,6 +110,20 @@ public sealed partial class AiCard : UserControl
 
     public void Retry() { if (ai is not null && request is not null) _ = Run(); }
 
+    // 面板收起并空闲后，下一次 Start 会重新构建卡片。保留控件和计时器供复用。
+    internal void ReleaseIdleContent()
+    {
+        if (running != null || request == null) return;
+        request = null;
+        ai = null;
+        openSettings = null;
+        style = null;
+        result = SourceText.Text = ProblemText.Text = "";
+        IsDone = false;
+        if (caretHost != null) { caretHost.Child = null; caretHost = null; }
+        Out.Children.Clear();
+    }
+
     public void Cancel()
     {
         running?.Cancel();

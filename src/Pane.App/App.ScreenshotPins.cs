@@ -48,7 +48,10 @@ public sealed partial class App
         else ApplyPinHidden(pin);
     }
 
-    internal void PinGone(IPinTarget pin) => pinTargets.Remove(pin);
+    internal void PinGone(IPinTarget pin)
+    {
+        if (pinTargets.Remove(pin)) ScheduleIdleCleanup();
+    }
 
     /// <summary>分组、穿透变了：按分组显隐重新判断这一张。</summary>
     internal void PinsChanged(IPinTarget pin) => ApplyPinHidden(pin);
@@ -74,8 +77,15 @@ public sealed partial class App
     DispatcherTimer NewClosedPinsTimer()
     {
         var timer = new DispatcherTimer { Interval = ClosedPinsKeep };
-        timer.Tick += (_, _) => { timer.Stop(); closedPins = null; };
+        timer.Tick += (_, _) => ForgetClosedPins();
         return timer;
+    }
+
+    void ForgetClosedPins()
+    {
+        closedPinsTimer?.Stop();
+        closedPins = null;
+        ScheduleIdleCleanup();
     }
 
     // ---------------- 集中管理（右键菜单、托盘、热键） ----------------
@@ -123,8 +133,7 @@ public sealed partial class App
         pinTargets.Clear();
         pinsHidden = false;
         hiddenPinGroups.Clear();
-        closedPins = null;
-        closedPinsTimer?.Stop();
+        ForgetClosedPins();
         lastCapture = null;
         lastCaptureTimer?.Stop();
         RemoveSecondary(SecondaryId.Ocr);   // 提取文字窗口跟着截图能力走（PANE-46）
@@ -274,7 +283,7 @@ public sealed partial class App
         if (lastCaptureTimer == null)
         {
             lastCaptureTimer = new DispatcherTimer { Interval = ClosedPinsKeep };
-            lastCaptureTimer.Tick += (_, _) => { lastCaptureTimer.Stop(); lastCapture = null; };
+            lastCaptureTimer.Tick += (_, _) => { lastCaptureTimer.Stop(); lastCapture = null; ScheduleIdleCleanup(); };
         }
         lastCaptureTimer.Stop();
         lastCaptureTimer.Start();

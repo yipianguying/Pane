@@ -97,13 +97,19 @@ public sealed partial class ScreenshotOverlay : UserControl
             if (bounds.Contains(p.X, p.Y)) { hovering = true; Focus(FocusState.Programmatic); UpdatePointer(p.X, p.Y); }
             Refresh();
         };
-        Unloaded += (_, _) =>
-        {
-            session.Changed -= Refresh;
-            session.MosaicChanged -= RenderMosaic;
-            snapQuery?.Cancel();
-            CancelQr();
-        };
+        Unloaded += (_, _) => Release();
+    }
+
+    internal void Release()
+    {
+        Session.Changed -= Refresh;
+        Session.MosaicChanged -= RenderMosaic;
+        snapQuery?.Cancel();
+        snapQuery = null;
+        CancelQr();
+        MosaicImage.Source = MagnifierImage.Source = null;
+        mosaicBitmap = magnifierBitmap = null;
+        mosaicPixels = magnifierPixels = null;
     }
 
     // ---------------- 坐标 ----------------

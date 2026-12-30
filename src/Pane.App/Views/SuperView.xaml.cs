@@ -267,6 +267,16 @@ public sealed partial class SuperView : UserControl, IPanelView, IDisposable
 
     public void OnHidden() { Card.Cancel(); autoRun?.Cancel(); StopDesignFlip(); }
 
+    internal void ReleaseIdleContent()
+    {
+        ++showVersion;
+        Card.ReleaseIdleContent();
+        autoRun = null;
+        autoResult = AutoOut.Text = QuoteText.Text = FileTitle.Text = FileNames.Text = "";
+        files = null;
+        current = new(null, 0, SelectionFailure.Empty);
+    }
+
     // 永久销毁时由宿主调用（GlassPanel.Dispose，055 起能力停用、二级窗口关闭都会销毁视图）。
     // 不能只靠 Unloaded：内容岛直接释放时它不一定来。退订常驻对象的事件、停计时器、取消任务、释放附着的合成视觉
     public void Dispose() { OnHidden(); Card.Release(); highlight.Dispose(); sceneHighlight.Dispose(); Actions.ItemsSource = null; }
