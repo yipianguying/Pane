@@ -14,6 +14,38 @@ internal static class Program
     static async Task Throws<T>(Func<Task> action) where T:Exception {
         try {await action();}catch(T){return;}throw new InvalidOperationException("未收到 "+typeof(T).Name);
     }
+    static async Task ScoopTests(string assets)
+    {
+        string root=Path.Combine(Path.GetTempPath(),"Scoop");
+        string version=Directory.CreateDirectory(Path.Combine(root,"apps","pane","2.6.0")).FullName;
+        string persist=Directory.CreateDirectory(Path.Combine(root,"persist","pane","data")).FullName;
+        string current=Path.Combine(root,"apps","pane","current"),entry=Path.Combine(version,"data");
+        File.WriteAllText(Path.Combine(version,"portable"),"");
+        static async Task Junction(string link,string target)
+        {
+            var start=new ProcessStartInfo("powershell.exe"){CreateNoWindow=true,UseShellExecute=false};
+            foreach(var arg in new[]{"-NoProfile","-File",Path.GetFullPath("tests/Pane.App.Tests/create-junction.ps1"),"-Link",link,"-Target",target})
+                start.ArgumentList.Add(arg);
+            using var process=Process.Start(start)!;
+            await process.WaitForExitAsync();
+            Check(process.ExitCode==0,"Scoop junction");
+        }
+        try {
+            await Junction(current,version);
+            await Junction(entry,persist);
+            await using var server=new AssetServer(assets);
+            using var manager=new OcrModelManager(Path.Combine(current,"data"),current,a=>a(),_=>Task.CompletedTask,sources:server.Sources);
+            Check(OcrFiles.Same(manager.DefaultDirectory,Path.Combine(persist,"ocr-models")),"Scoop default");
+            await manager.MoveAsync(Path.Combine(persist,"ocr-model","Pane OCR"),OcrMoveMode.Switch,default);
+            await manager.DownloadAsync(default);
+            Check(manager.State.Status==OcrModelStatus.Ready && Directory.Exists(Path.Combine(version,"ocr-engine")),"Scoop OCR download");
+            Check((await manager.CheckFolderAsync(entry,default)).Verdict==OcrFolderVerdict.Unusable,"explicit junction rejected");
+            Console.WriteLine("PASS Scoop OCR");
+        } finally {
+            if(Directory.Exists(entry))Directory.Delete(entry,false);
+            if(Directory.Exists(current))Directory.Delete(current,false);
+        }
+    }
     static async Task MainTests(string assets)
     {
         string root=Path.GetTempPath();
@@ -233,6 +265,7 @@ internal static class Program
                 using var build=Process.Start(start)!;
                 await build.WaitForExitAsync();Check(build.ExitCode==0,"构建测试资产");
             }
+            await ScoopTests(assets);
             await MainTests(assets);
             Console.WriteLine("PASS OCR");return 0;
         }catch(Exception e){Console.Error.WriteLine(e);return 1;}

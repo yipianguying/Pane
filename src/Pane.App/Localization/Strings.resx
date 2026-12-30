@@ -1089,8 +1089,8 @@
   <data name="Settings_Ai_Proxy" xml:space="preserve"><value>代理</value></data>
   <data name="Settings_Ai_ProxyAddress" xml:space="preserve"><value>代理地址</value></data>
   <data name="Settings_Ai_ProxyConnected" xml:space="preserve"><value>连接正常</value></data>
-  <data name="Settings_Ai_ProxyInvalid" xml:space="preserve"><value>代理地址必须以 http://、https:// 或 socks5:// 开头</value></data>
-  <data name="Settings_Ai_ProxyPlaceholder" xml:space="preserve"><value>例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:7891</value></data>
+  <data name="Settings_Ai_ProxyInvalid" xml:space="preserve"><value>请填写有效端口（1–65535）或 HTTP、HTTPS、SOCKS5 代理地址</value></data>
+  <data name="Settings_Ai_ProxyPlaceholder" xml:space="preserve"><value>输入 7897、主机:端口或 socks5://127.0.0.1:10808，回车启用，清空恢复跟随系统</value></data>
   <data name="Settings_Ai_ProxyRequired" xml:space="preserve"><value>请填写代理地址，或改回「跟随系统」</value></data>
   <data name="Settings_Ai_Reasoning" xml:space="preserve"><value>思考程度</value></data>
   <data name="Settings_Ai_ReasoningDescription" xml:space="preserve"><value>程度越高，回答越慢、消耗额度越多；仅对支持思考的模型有效，不支持时自动忽略</value></data>

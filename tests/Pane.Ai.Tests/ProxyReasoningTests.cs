@@ -18,6 +18,11 @@ internal static partial class Program
     static async Task ProxyReasoningTests(string directory)
     {
         var settings=new AiSettings();
+        Check(AiSettings.ProxyAddress(" 7897 ")=="http://127.0.0.1:7897","Clash port");
+        Check(AiSettings.ProxyAddress("localhost:10809")=="http://localhost:10809","host and port");
+        Check(AiSettings.ProxyAddress("socks5://127.0.0.1:10808")=="socks5://127.0.0.1:10808","SOCKS");
+        foreach(var invalid in new[]{"0","65536","ftp://localhost","http://host/path","socks5://host"})
+            Check(AiSettings.ProxyAddress(invalid)==null,"invalid proxy "+invalid);
         foreach(var mode in Enum.GetValues<AiProxyMode>()){
             using var handler=AiService.CreateHandler(settings with{ProxyMode=mode,ProxyUrl="http://127.0.0.1:1234"});
             Check(handler.UseProxy==(mode!=AiProxyMode.None),"handler UseProxy");

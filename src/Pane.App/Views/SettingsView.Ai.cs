@@ -51,6 +51,39 @@ public sealed partial class SettingsView
                     aiModels = null; aiResult = null;
                     Later(0);
                 }, swap: "ai-source"))));
+        // 代理（042）：跟随系统 / 不走代理 / 自定义（http、socks5）；选「自定义」后填了地址才算数
+        var mode = proxyCustomPending ? AiProxyMode.Custom : a.Proxy;
+        var network = new List<FrameworkElement>
+        {
+            Row(Strings.Settings_Ai_Proxy, mode switch
+                {
+                    AiProxyMode.None => Strings.Settings_Ai_DirectDescription,
+                    AiProxyMode.Custom => Strings.Settings_Ai_CustomProxyDescription,
+                    _ => Strings.Settings_Ai_SystemProxyDescription,
+                },
+                Seg([("System", Strings.Settings_FollowSystem), ("None", Strings.Settings_Ai_Direct), ("Custom", Strings.Settings_Ai_CustomProxy)], mode.ToString(), v =>
+                {
+                    var m = Enum.Parse<AiProxyMode>(v);
+                    proxyCustomPending = m == AiProxyMode.Custom && a.ProxyUrl == null;
+                    if (!proxyCustomPending) SaveAi(x => x with { ProxyMode = m });
+                    if (aiLast == "proxy") aiResult = null;
+                    Later();
+                })),
+        };
+        network.Add(Row(Strings.Settings_Ai_ProxyAddress, Strings.Settings_Ai_ProxyPlaceholder,
+            CommitField("http://127.0.0.1:7897", 240, mode == AiProxyMode.Custom ? a.ProxyUrl ?? "" : "", v =>
+            {
+                var address = AiSettings.ProxyAddress(v);
+                if (v.Length > 0 && address == null) return Strings.Settings_Ai_ProxyInvalid;
+                var error = Try(() => SaveAi(x => x with { ProxyUrl = address,
+                    ProxyMode = address == null ? AiProxyMode.System : AiProxyMode.Custom }));
+                if (error == null) { proxyCustomPending = false; aiResult = null; }
+                return error;
+            })));
+        var proxyTest = Button(aiBusy == "proxy" ? Strings.Settings_Ai_Testing : Strings.Common_Test, null, () => _ = RunAi("proxy", async t => { await app.AiSetup.TestProxyAsync(t); return Strings.Settings_Ai_ProxyConnected; }));
+        Enable(proxyTest, aiBusy == null && !proxyCustomPending);
+        network.Add(aiResult is { } pr && aiLast == "proxy" ? Row(Strings.Settings_Ai_TestProxy, null, Status(pr.Ok, pr.Text), proxyTest) : Row(Strings.Settings_Ai_TestProxy, Strings.Settings_Ai_TestProxyDescription, proxyTest));
+        rows.AddRange(network);
         var source = new List<FrameworkElement>();
         if (cloud) source.AddRange(CloudServiceRows());
         else
@@ -90,8 +123,9 @@ public sealed partial class SettingsView
         rows.Add(Row(Strings.Settings_Ai_Reasoning, a.Reasoning == AiReasoningEffort.Default ? Strings.Settings_Ai_DefaultReasoningDescription : Strings.Settings_Ai_ReasoningDescription,
             Seg([("Default", Strings.Common_Default), ("Low", Strings.Settings_Ai_ReasoningLow), ("Medium", Strings.Settings_Ai_ReasoningMedium), ("High", Strings.Settings_Ai_ReasoningHigh)], a.Reasoning.ToString(),
                 v => { SaveAi(x => x with { Reasoning = Enum.Parse<AiReasoningEffort>(v) }); Later(); })));
-        Group(Strings.Settings_Ai_Service, rows.ToArray());
 
+        Group(Strings.Settings_Ai_Service, rows.ToArray(),
+            cloud ? Strings.Settings_Ai_CloudPrivacyDescription : Strings.Settings_Ai_PrivacyDescription, null, "ai-source.note");   // 说明跟着服务方式换字，同一次过渡
         // Pane 云 AI（PANE-35）：充值（就地展开，暂不开放时 RenderAiRecharge 什么都不画）、模型目录；外部 API Key 登录了就有，不论服务方式
         if (app.AiCloud is { } aiCloud && CloudSignedIn)
         {
@@ -103,43 +137,6 @@ public sealed partial class SettingsView
 
         // 翻译（2026-12-09 起是独立的「翻译」分区，SettingsView.Translation.cs）：这里只留一行联动说明
         RenderAiTranslationLink(a);
-        // 代理（042）：跟随系统 / 不走代理 / 自定义（http、socks5）；选「自定义」后填了地址才算数
-        var mode = proxyCustomPending ? AiProxyMode.Custom : a.Proxy;
-        var network = new List<FrameworkElement>
-        {
-            SwapText("ai-proxy", Row(Strings.Settings_Ai_Proxy, mode switch
-                {
-                    AiProxyMode.None => Strings.Settings_Ai_DirectDescription,
-                    AiProxyMode.Custom => Strings.Settings_Ai_CustomProxyDescription,
-                    _ => Strings.Settings_Ai_SystemProxyDescription,
-                },
-                Seg([("System", Strings.Settings_FollowSystem), ("None", Strings.Settings_Ai_Direct), ("Custom", Strings.Settings_Ai_CustomProxy)], mode.ToString(), v =>
-                {
-                    var m = Enum.Parse<AiProxyMode>(v);
-                    proxyCustomPending = m == AiProxyMode.Custom && a.ProxyUrl == null;
-                    if (!proxyCustomPending) SaveAi(x => x with { ProxyMode = m });
-                    if (aiLast == "proxy") aiResult = null;
-                    Later();
-                }, swap: "ai-proxy"))),
-        };
-        // 选「自定义」多出来的代理地址：切换容器 ai-proxy（PANE-62）
-        var proxyRows = new List<FrameworkElement>();
-        if (mode == AiProxyMode.Custom)
-            proxyRows.Add(Row(Strings.Settings_Ai_ProxyAddress, Strings.Settings_Ai_ProxyPlaceholder,
-                CommitField("http://127.0.0.1:7890", 260, a.ProxyUrl ?? "", v =>
-                {
-                    if (v.Length == 0) return Strings.Settings_Ai_ProxyRequired;
-                    if (!AiSettings.ValidProxy(v)) return Strings.Settings_Ai_ProxyInvalid;
-                    var error = Try(() => SaveAi(x => x with { ProxyUrl = v, ProxyMode = AiProxyMode.Custom }));
-                    if (error == null) proxyCustomPending = false;
-                    return error;
-                })));
-        network.Add(Swap("ai-proxy", proxyRows));
-        var proxyTest = Button(aiBusy == "proxy" ? Strings.Settings_Ai_Testing : Strings.Common_Test, null, () => _ = RunAi("proxy", async t => { await app.AiSetup.TestProxyAsync(t); return Strings.Settings_Ai_ProxyConnected; }));
-        Enable(proxyTest, aiBusy == null && !proxyCustomPending);
-        network.Add(aiResult is { } pr && aiLast == "proxy" ? Row(Strings.Settings_Ai_TestProxy, null, Status(pr.Ok, pr.Text), proxyTest) : Row(Strings.Settings_Ai_TestProxy, Strings.Settings_Ai_TestProxyDescription, proxyTest));
-        Group(Strings.Settings_Ai_Network, network.ToArray(),
-            cloud ? Strings.Settings_Ai_CloudPrivacyDescription : Strings.Settings_Ai_PrivacyDescription, null, "ai-source.note");   // 说明跟着服务方式换字，同一次过渡
     }
 
     // API Key：只显示掩码；输入框只在要改的时候用，保存后清空

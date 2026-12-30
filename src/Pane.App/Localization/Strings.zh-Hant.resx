@@ -1089,8 +1089,8 @@
   <data name="Settings_Ai_Proxy" xml:space="preserve"><value>代理</value></data>
   <data name="Settings_Ai_ProxyAddress" xml:space="preserve"><value>代理位址</value></data>
   <data name="Settings_Ai_ProxyConnected" xml:space="preserve"><value>連線正常</value></data>
-  <data name="Settings_Ai_ProxyInvalid" xml:space="preserve"><value>代理位址必須以 http://、https:// 或 socks5:// 開頭</value></data>
-  <data name="Settings_Ai_ProxyPlaceholder" xml:space="preserve"><value>例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:7891</value></data>
+  <data name="Settings_Ai_ProxyInvalid" xml:space="preserve"><value>請填寫有效連接埠（1–65535）或 HTTP、HTTPS、SOCKS5 代理位址</value></data>
+  <data name="Settings_Ai_ProxyPlaceholder" xml:space="preserve"><value>輸入 7897、主機:連接埠或 socks5://127.0.0.1:10808，按 Enter 啟用，清空恢復跟隨系統</value></data>
   <data name="Settings_Ai_ProxyRequired" xml:space="preserve"><value>請填寫代理位址，或改回「跟隨系統」</value></data>
   <data name="Settings_Ai_Reasoning" xml:space="preserve"><value>思考程度</value></data>
   <data name="Settings_Ai_ReasoningDescription" xml:space="preserve"><value>程度越高，回答越慢、消耗額度越多；僅對支援思考的模型有效，不支援時自動忽略</value></data>

@@ -31,7 +31,7 @@ internal sealed class OcrModelManager : IOcrModelManager,IDisposable
         OcrCatalog? catalog=null,Func<OcrArchive,Uri[]>? sources=null,HttpMessageHandler? handler=null,
         Func<string,long>? free=null,TimeSpan? idle=null,TimeSpan? timeout=null,string? defaultDirectory=null)
     {
-        this.data=OcrFiles.Local(data);this.install=OcrFiles.Local(install);this.dispatch=dispatch;this.save=save;
+        (this.install,this.data)=OcrFiles.Roots(install,data);this.dispatch=dispatch;this.save=save;
         this.catalog=catalog??OcrCatalog.Product;
         this.free=free??(path=>new DriveInfo(Path.GetPathRoot(path)!).AvailableFreeSpace);
         DefaultDirectory=defaultDirectory??Path.Combine(this.data,"ocr-models");selected=DefaultDirectory;

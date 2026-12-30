@@ -138,6 +138,19 @@ public sealed record AiSettings
         new("polish","润色","brush","润色下面的文字：改正错别字和语病，让表达更通顺自然；保持原意、原来的语言和大致长度。只输出润色后的文字。\n\n{text}"), // 不翻译：用户数据
         new("explain","解释","ai","用通俗易懂的中文解释下面的内容。如果是代码，说明它做什么；如果是术语，给出含义和一个例子。\n\n{text}")]; // 不翻译：用户数据
     internal static bool ValidUrl(string? value)=>Uri.TryCreate(value,UriKind.Absolute,out var u)&&u.Scheme is "http" or "https"&&!string.IsNullOrEmpty(u.Host)&&string.IsNullOrEmpty(u.UserInfo)&&string.IsNullOrEmpty(u.Fragment);
+    internal static string? ProxyAddress(string input)
+    {
+        string value=input.Trim();
+        if(value.Length==0)return null;
+        if(value.All(char.IsAsciiDigit))value="127.0.0.1:"+value;
+        if(!value.Contains("://")){
+            if(!value.Contains(':') || !char.IsAsciiDigit(value[^1]))return null;
+            value="http://"+value;
+        }
+        if(!ValidProxy(value))return null;
+        var uri=new Uri(value);
+        return uri.Port>0 && uri.AbsolutePath is "" or "/" && uri.Query.Length==0 ? value : null;
+    }
     internal static bool ValidProxy(string? value)=>Uri.TryCreate(value,UriKind.Absolute,out var u)&&u.Scheme is "http" or "https" or "socks5" or "socks5h"&&!string.IsNullOrEmpty(u.Host)&&string.IsNullOrEmpty(u.Fragment);
     internal AiSettings Migrate()
     {

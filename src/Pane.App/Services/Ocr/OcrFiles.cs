@@ -31,6 +31,34 @@ internal sealed class OcrFiles : IDisposable
         if(new DriveInfo(Path.GetPathRoot(full)!).DriveType==DriveType.Network) throw new IOException(Strings.Settings_Ocr_FolderNetwork);
         return full;
     }
+    // Scoop 的 current 和 data 是联接。仅在已知的应用布局下解析这两个入口，
+    // 后续仍按物理路径逐层加锁，用户选择的模型目录及其子项不允许联接。
+    internal static (string Install,string Data) Roots(string install,string data)
+    {
+        install=Local(install);
+        data=Local(data);
+        var app=new DirectoryInfo(install);
+        var package=app.Parent;
+        var apps=package?.Parent;
+        if(package==null || apps?.Parent==null || !apps.Name.Equals("apps",StringComparison.OrdinalIgnoreCase)
+            || !File.Exists(Path.Combine(install,"portable"))) return (install,data);
+        try {
+            var physical=app;
+            if(app.Name.Equals("current",StringComparison.OrdinalIgnoreCase) &&
+                app.ResolveLinkTarget(true) is DirectoryInfo target && target.Parent!=null &&
+                Same(target.Parent.FullName,package.FullName)) physical=target;
+            string entry=Path.Combine(physical.FullName,"data");
+            if(Same(data,Path.Combine(install,"data")) || Same(data,entry)){
+                string expected=Path.Combine(apps.Parent.FullName,"persist",package.Name,"data");
+                if(Directory.ResolveLinkTarget(entry,true) is { } persisted && Same(persisted.FullName,expected))
+                    data=Local(expected);
+                else if(Directory.Exists(entry)) data=Local(entry);
+            }
+            return (Local(physical.FullName),data);
+        } catch(Exception e) when(e is IOException or UnauthorizedAccessException) {
+            return (install,data);
+        }
+    }
     static SafeFileHandle Open(string path,uint access,uint share,uint mode,bool dir)
     {
         var h=CreateFileW(path,access,share,0,mode,OpenReparse|(dir?DirectoryHandle:0),0);
