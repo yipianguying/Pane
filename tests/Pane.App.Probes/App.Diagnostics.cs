@@ -177,6 +177,7 @@ public sealed partial class App
     }
     bool DiagnosticCommand(){
         if(demo && ScreenshotMemoryCommand())return true;
+        if(demo && Take("pin-layout",out _)){_ = ProbePinLayout();return true;}
         if(demo && Take("launcher-edits",out _)){_ = ProbeLauncherEdits();return true;}
         if(demo && Take("dialog-edits",out _)){_ = ProbeDialogEdits();return true;}
         if(demo && Take("arm-panel-exit",out var replay)){PreparePanelExitProbe(replay=="close");return true;}

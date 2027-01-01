@@ -8,6 +8,8 @@ internal sealed partial class LocalFileIndex : ILauncherFiles, IFileSearchStatus
     readonly string cache, snapshot, building;
     readonly string[]? roots;
     readonly Func<SearchMemory?>? memory;
+    readonly Func<FileHabits?>? habits;
+    readonly Func<Task<string?>>? near;
     readonly CancellationTokenSource stop = new();
     readonly SemaphoreSlim request = new(0, 1), readers = new(1, 1);
     readonly object sync = new();
@@ -28,12 +30,15 @@ internal sealed partial class LocalFileIndex : ILauncherFiles, IFileSearchStatus
     internal long Entries => Interlocked.Read(ref progress);
     internal string Snapshot => snapshot;
 
-    internal LocalFileIndex(string cache, Func<SearchMemory?>? memory = null, string[]? roots = null)
+    internal LocalFileIndex(string cache, Func<SearchMemory?>? memory = null, string[]? roots = null,
+        Func<FileHabits?>? habits = null, Func<Task<string?>>? near = null)
     {
         this.cache = Path.TrimEndingDirectorySeparator(Path.GetFullPath(cache));
         snapshot = Path.Combine(this.cache,"names-v1.bin");
         building = snapshot + ".new";
         this.memory = memory;
+        this.habits = habits;
+        this.near = near;
         this.roots = roots;
         scanning = true;
         Completion = Task.Run(Run);
@@ -170,7 +175,8 @@ internal sealed partial class LocalFileIndex : ILauncherFiles, IFileSearchStatus
         {
             // 短促输入先交给应用搜索，避免每次按键都读取全盘索引。
             await Task.Delay(65,token).ConfigureAwait(false);
-            var page = await QueryAsync(new(query,FileCategory.All,FileSort.Relevance),0,limit,token).ConfigureAwait(false);
+            var folder = near == null ? null : await CurrentFolder.Within(near(),30,token).ConfigureAwait(false);
+            var page = await QueryAsync(new(query,FileCategory.All,FileSort.Relevance,Near:folder),0,limit,token).ConfigureAwait(false);
             return new LauncherFileRows(page.Items.Select(hit => FileSource.Item(hit,LauncherGroups.Files,hit.Highlights)).ToArray(),page.Total);
         }
         catch (FileSearchUnavailableException) { return []; }
@@ -217,7 +223,8 @@ internal sealed partial class LocalFileIndex : ILauncherFiles, IFileSearchStatus
         }
         using (reader)
         {
-            var search = new FileIndexQuery(query,offset,count,ids,dialog,false,changes.Removed,changes.Trees);
+            var opened = query.Sort == FileSort.Relevance ? habits?.Invoke()?.Current : null;
+            var search = new FileIndexQuery(query,offset,count,ids,dialog,false,changes.Removed,changes.Trees,opened);
             string? word = search.Prefix;
             var candidates = word == null ? null : prefixes.Where(p => p.Generation == version &&
                 word.StartsWith(p.Word,StringComparison.OrdinalIgnoreCase)).OrderBy(p => p.Blocks.Count).FirstOrDefault().Blocks;

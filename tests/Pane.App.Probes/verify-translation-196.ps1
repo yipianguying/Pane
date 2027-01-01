@@ -1,14 +1,14 @@
-param([switch]$HiddenChild, [string]$RunDirectory)
+param([ValidateSet('jit','aot')][string]$Mode = 'jit', [switch]$HiddenChild, [string]$RunDirectory)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-Add-Type -Path (Join-Path $repo 'experiments/027-idle/HiddenDesktop.cs')
+Add-Type -Path (Join-Path $PSScriptRoot 'ScreenshotProbeDesktop.cs')
 if (!$HiddenChild) {
     $parent = [IO.Path]::GetFullPath((Join-Path $repo 'out'))
     $dir = Join-Path $parent ('translation-test-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     try {
-        $arguments = @('-NoProfile', '-File', $PSCommandPath, '-HiddenChild', '-RunDirectory', $dir)
-        $code = [HiddenDesktop027]::Run((Get-Command powershell.exe).Source, $arguments, $repo, 120000)
+        $arguments = @('-NoProfile', '-File', $PSCommandPath, '-Mode', $Mode, '-HiddenChild', '-RunDirectory', $dir)
+        $code = [ScreenshotProbeDesktop]::Run((Get-Command pwsh.exe).Source, $arguments, $repo, 120000)
         $report = Join-Path $dir 'result.txt'
         if (Test-Path -LiteralPath $report) { Get-Content -LiteralPath $report -Encoding UTF8 }
         if ($code -ne 0) { throw "Translation lifecycle probe failed: $code" }
@@ -19,9 +19,9 @@ if (!$HiddenChild) {
     return
 }
 
-[HiddenDesktop027]::Require()
+[ScreenshotProbeDesktop]::Require()
 . (Join-Path $repo 'src/Pane.App/scripts/common.ps1')
-$env:PANE_BIN_DIR = Join-Path $repo 'src/Pane.App/bin'
+if (!$env:PANE_BIN_DIR) { $env:PANE_BIN_DIR = Join-Path $repo 'src/Pane.App/bin' }
 $env:PANE_OBSERVE = '1'
 $env:PANE_VERIFY = '1'
 $env:PANE_DESIGN_OPEN = 'pin-translate'
@@ -38,7 +38,7 @@ $settings = @{ Version=1; Modules=$modules; General=@{ StartWithWindows=$false; 
 $process = $null
 $report = Join-Path $RunDirectory 'result.txt'
 try {
-    $process = Start-Pane 'jit' $prefix $true $data
+    $process = Start-Pane $Mode $prefix $true $data
     Wait-Ready $process $prefix
     $end = [DateTime]::UtcNow.AddSeconds(20)
     do {
@@ -48,12 +48,13 @@ try {
         Start-Sleep -Milliseconds 100
     } while ([DateTime]::UtcNow -lt $end)
     if ($status -notmatch ';translator=True;pinTranslation=Shown;') { throw "Expected translated pin: $status" }
+    Send-Control $process $prefix 'pin-layout' 'pin-layout-result'
     Send-Control $process $prefix 'module-open' 'module-open-result' 'translation'
     if ([IO.File]::ReadAllText("$prefix.module-open-result") -notmatch ';secondary=Translate;') { throw 'Missing translation window' }
     Send-Control $process $prefix 'module-set' 'module-set-result' 'translation=0'
     $after = [IO.File]::ReadAllText("$prefix.module-set-result")
     if ($after -notmatch ';secondary=;translator=False;pinTranslation=None;') { throw "Translation disable failed: $after" }
-    [IO.File]::WriteAllText($report, 'PASS translation lifecycle: window=closed; originalPin=1; translationLayer=None; translator=null; hiddenDesktop=1')
+    [IO.File]::WriteAllText($report, [IO.File]::ReadAllText("$prefix.pin-layout-result") + [Environment]::NewLine + 'PASS translation lifecycle: window=closed; originalPin=1; translationLayer=None; translator=null; hiddenDesktop=1')
 } catch {
     [IO.File]::WriteAllText($report, $_.ToString())
     throw

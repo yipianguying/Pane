@@ -16,7 +16,11 @@ static partial class Program
         for (int i=0; i<130; i++) File.WriteAllText(Path.Combine(root.FullName,$"abc-{i:000}.txt"),"x");
         Directory.CreateDirectory(cache);
         File.WriteAllText(Path.Combine(cache,"names-v1.bin"),"truncated");
-        using var index = new LocalFileIndex(cache,roots:[root.FullName]);
+        string? near = null;
+        bool learn = false;
+        using var memory = new SearchMemory(cache);
+        var usage = new FileHabits(() => memory, new RecentFiles(() => cache), () => learn);
+        using var index = new LocalFileIndex(cache,roots:[root.FullName],habits:()=>usage,near:()=>Task.FromResult(near));
         async Task Wait(Func<Task<bool>> done)
         {
             for (int i=0; i<150; i++) { if (await done()) return; await Task.Delay(75); }
@@ -49,6 +53,26 @@ static partial class Program
             var pages = new List<string>();
             foreach (int start in new[]{0,50,100}) pages.AddRange((await Find("ABC",start)).Items.Select(h => h.Path));
             Check(pages.Distinct().Count()==130 && pages.Count==130,"分页无重复");
+            var nearby = Path.Combine(docs.FullName,"abc-999.txt");
+            File.WriteAllText(nearby,"x");
+            await Wait(async () => (await Find("abc-999")).Total == 1);
+            near = docs.FullName;
+            Check((await index.SearchAsync("abc",1,default)).Single().Id == "file:"+nearby,"启动器优先当前目录");
+            var localDialog = new Pane.Services.DialogSearchService(new EverythingIpc(),local:index,readFolder:_=>near);
+            Check((await localDialog.SearchAsync("abc",context with { Extensions=null },1,default)).Items.Single().Path == nearby,"对话框优先当前目录");
+            var preferred = await service.SearchAsync(new("abc",FileCategory.All,FileSort.Relevance,Near:near),0,1,default);
+            Check(preferred.Items.Single().Path == nearby && preferred.Total == 131,"文件窗口在分页前按当前目录排序");
+            near = null;
+            learn = true;
+            var frequent = Path.Combine(root.FullName,"abc-129.txt");
+            memory.RecordFile("不同的搜索词",frequent);
+            _ = usage.Current;
+            await usage.Loading;
+            Check((await Find("abc")).Items[0].Path == frequent,"跨关键词提升常用文件");
+            learn = false;
+            Check((await Find("abc")).Items[0].Path != frequent,"关闭学习后立即撤销加分");
+            File.Delete(nearby);
+            await Wait(async () => (await Find("abc-999")).Total == 0);
             using var cancel = new CancellationTokenSource();
             cancel.Cancel();
             try { await index.QueryAsync(new("abc",FileCategory.All,FileSort.Relevance),0,5,cancel.Token); throw new Exception("cancel"); }

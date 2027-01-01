@@ -76,7 +76,19 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     readonly IClipboardHistory clipboard;
     readonly SlidingHighlight highlight;
 
+    // 复用结果控件后仍会产生临时的原生对象。输入停顿或关闭动画结束后再回收，组词期间不触发。
+    const int ReclaimAfter = 8;
+    static readonly TimeSpan TypingPause = TimeSpan.FromMilliseconds(200), AfterHidden = TimeSpan.FromMilliseconds(350);
+    readonly DispatcherQueueTimerHolder reclaim;
+    int unreclaimed;
+
+    void Rendered()
+    {
+        if (++unreclaimed >= ReclaimAfter) reclaim.Restart(TypingPause);
+    }
+
     List<LauncherSection> sections = [];
+    readonly LauncherElements elements;
     List<LauncherRow> rows = [];
     int selected = -1;
     bool activate, aiMode;
@@ -114,6 +126,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     public event Action<string>? OpenTranslate;
     /// <summary>批量重命名（040）：文件附件给出文件；命令不带文件，宿主读呼出前那个资源管理器窗口（第二个参数）里选中的。</summary>
     public event Action<IReadOnlyList<string>?, nint>? OpenRename;
+    /// <summary>每次呼出、开始搜索之前：参数是呼出前的前台窗口。宿主据此读当前目录（issue 126）。</summary>
+    public event Action<nint>? Opening;
     /// <summary>「定时关机…」（058）：打开定时窗口。</summary>
     public event Action? OpenTimer;
     /// <summary>备忘录（123）：打开窗口选中这一条（id 为 null 选第一条）。</summary>
@@ -143,6 +157,12 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         this.attachmentActions = attachmentActions;
         this.clipboard = clipboard;
         InitializeComponent();
+        reclaim = new DispatcherQueueTimerHolder(DispatcherQueue, TypingPause, () =>
+        {
+            unreclaimed = 0;
+            GC.Collect(2, GCCollectionMode.Forced, blocking: false);
+        });
+        elements = new LauncherElements(Resources);
         Controls.PaneCaret.Attach(Input);
         // 提示条（062）：「重启更新」「查看」交给宿主（查看会打开设置，启动器收起）；「忽略」「×」只收起这一条
         Notice.Primary += (_, n) => { CloseRequested?.Invoke(this, EventArgs.Empty); ((App)Application.Current).NoticePrimary(n); };
@@ -199,10 +219,12 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
 
     public void OnShowing(PanelShowContext context)
     {
+        reclaim.Stop();
         composing = false;
         activate = context.Activate;
         navigating = false;
         previousWindow = context.PreviousForegroundWindow;
+        Opening?.Invoke(previousWindow);
         pointer.Rest();
         ApplyGeometry(context);
         var notice = ((App)Application.Current).CurrentNotice();
@@ -277,7 +299,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         if (armTimer is not null) { armTimer.Stop(); armTimer.Tick -= OnArmExpired; }
         Card.Release();
         highlight.Dispose();
-        Sections.ItemsSource = null;
+        elements.Clear(Sections);
+        reclaim.Dispose();
         rows = [];
         sections = [];
     }
@@ -285,10 +308,14 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     public void OnHidden()
     {
         composing = false;
+        if (unreclaimed > 0) reclaim.Restart(AfterHidden);
         hiddenAt = DateTimeOffset.Now;
         editTimer?.Stop();
         delayedEdit = null;
         pending?.Cancel();
+        elements.DropSpare();
+        pressedModel = null;
+        pressElement = null;
         ShowNumbers(false);
         ExitAi();
     }
@@ -301,7 +328,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         if (lastResult == null && rows.Count == 0) return;
         Disarm();
         highlight.Hide();
-        Sections.ItemsSource = null;
+        elements.Clear(Sections);
         rows = [];
         sections = [];
         drawn = lastResult = null;
@@ -537,6 +564,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     bool composing;
     void BeginComposition()
     {
+        reclaim.Stop();
         composing = true;
         editTimer?.Stop();
         delayedEdit = null;
@@ -563,6 +591,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
 
     void ApplyEdit()
     {
+        if (unreclaimed >= ReclaimAfter) reclaim.Restart(TypingPause);
         HideClearButton();
         if (aliasItem is not null) { AliasFoot(); return; }   // 编辑别名时输入框装的是别名，不搜索
         if (aiMode) ExitAi(); // 卡片打开时继续打字 = 回到列表重新搜
@@ -1095,7 +1124,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
 
         lastResult = result;
         if (result.IsHome && !attachmentMode) homeResult = result;
-        Sections.ItemsSource = sections;
+        BindSections();
+        Rendered();
         ResultsArea.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         Foot.Visibility = rows.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         Scroller.ChangeView(null, 0, null, true);
@@ -1318,12 +1348,14 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         if (scroll) ScrollIntoView(el);
     }
 
-    FrameworkElement? ContainerOf(LauncherRow row)
+    void BindSections()
     {
-        var section = sections.FirstOrDefault(s => s.Rows.Contains(row));
-        if (section is null || Sections.ContainerFromItem(section) is not DependencyObject outer) return null;
-        return FindDescendant<ItemsControl>(outer)?.ContainerFromItem(row) as FrameworkElement;
+        // 指针尚未松开或文件正在拖出时，原控件必须仍指向按下的那项，不能把手势交给新结果。
+        elements.Bind(Sections, sections, pressedModel ?? pressElement?.DataContext);
+        pressedModel = null;
     }
+
+    FrameworkElement? ContainerOf(LauncherRow row) => elements.ContainerOf(row);
 
     void ScrollIntoView(FrameworkElement el)
     {
@@ -1551,6 +1583,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
     public event EventHandler? DragOutStarted;
     public event EventHandler<bool>? DragOutEnded;
     FrameworkElement? pressElement;
+    object? pressedModel;
     Point pressAt;
     bool draggingOut;
 
@@ -1565,13 +1598,20 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
 
     void OnResultsPressed(object sender, PointerRoutedEventArgs e)
     {
+        pressedModel = null;
+        for (var d = e.OriginalSource as DependencyObject; d != null; d = VisualTreeHelper.GetParent(d))
+            if (d is FrameworkElement { DataContext: LauncherRow or LauncherSection } hit) { pressedModel = hit.DataContext; break; }
         var p = e.GetCurrentPoint(Sections);
         pressElement = p.Properties.IsLeftButtonPressed && menuItem is null && !aiMode && !draggingOut
             && RowElement(e.OriginalSource) is { DataContext: LauncherRow row } f && IsFileRow(row) ? f : null;
         pressAt = p.Position;
     }
 
-    void OnResultsReleased(object sender, PointerRoutedEventArgs e) => pressElement = null;
+    void OnResultsReleased(object sender, PointerRoutedEventArgs e)
+    {
+        if (!draggingOut) pressedModel = null;
+        pressElement = null;
+    }
 
     async void TryStartDrag(PointerRoutedEventArgs e)
     {
@@ -1592,6 +1632,7 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
         {
             element.DragStarting -= OnRowDragStarting;
             draggingOut = false;
+            pressedModel = null;
             bool dropped = result != Windows.ApplicationModel.DataTransfer.DataPackageOperation.None;
             DragOutEnded?.Invoke(this, dropped);
             if (dropped) CloseRequested?.Invoke(this, EventArgs.Empty);   // 放下了：同打开一项后收起
@@ -1940,7 +1981,8 @@ public sealed partial class LauncherView : UserControl, IPanelView, IPanelOpenin
             rows.Add(r);
             s.Rows.Add(r);
         }
-        Sections.ItemsSource = sections;
+        BindSections();
+        Rendered();
         Scroller.ChangeView(null, 0, null, true);
         highlight.Hide();
         selected = -1;

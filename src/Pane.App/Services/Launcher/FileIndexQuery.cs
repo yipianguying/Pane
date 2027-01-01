@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.IO.Enumeration;
 using Pane.Contracts;
 
@@ -14,7 +15,9 @@ internal sealed class FileIndexQuery
     readonly int skip, take;
     readonly Top files;
     readonly Top? directories;
-    readonly long now = DateTime.UtcNow.Ticks;
+    readonly DateTimeOffset now = DateTimeOffset.UtcNow;
+    readonly string? near;
+    readonly FrozenDictionary<string, OpenedFile>? opened;
     readonly HashSet<string> removed;
     readonly HashSet<string> removedTrees;
     readonly bool listing;
@@ -23,9 +26,11 @@ internal sealed class FileIndexQuery
     internal bool BlockMatched { get; set; }
 
     internal FileIndexQuery(FileQuery query, int offset, int count, string[] ids, bool dialog, bool listing,
-        HashSet<string> removed, HashSet<string> removedTrees)
+        HashSet<string> removed, HashSet<string> removedTrees, FrozenDictionary<string, OpenedFile>? opened = null)
     {
         this.query = query;
+        near = FileRanking.NearPrefix(query.Near);
+        this.opened = opened;
         this.removed = removed;
         this.removedTrees = removedTrees;
         this.listing = listing;
@@ -99,20 +104,32 @@ internal sealed class FileIndexQuery
         {
             int depth = 0;
             bool clutter = false;
+            // 与外部搜索的权重一致。本机索引用两倍整数分数保留半分，扫描时直接比较目录切片。
+            int proximity = near == null ? 0 : directory.Equals(near.AsSpan(0,near.Length-1),StringComparison.OrdinalIgnoreCase)
+                ? 120 : directory.StartsWith(near,StringComparison.OrdinalIgnoreCase) ? 80 : 0;
             foreach (var range in directory.Split('\\'))
             {
                 var part = directory[range];
                 depth++;
-                if (FileRanking.IsClutter(part)) clutter = true;
+                if ((proximity == 0 || range.Start.Value >= near!.Length) && FileRanking.IsClutter(part)) clutter = true;
             }
-            long age = (now - ticks) / TimeSpan.TicksPerDay;
-            score = tier * 200 - (clutter ? 300 : 0) - 4 * Math.Min(depth,10)
+            long age = (now.Ticks - ticks) / TimeSpan.TicksPerDay;
+            score = tier * 200 + proximity * 2 - (clutter ? 300 : 0) - 4 * Math.Min(depth,10)
                 - Math.Clamp(name.Length - query.Text.Length,0,30) + (age < 1 ? 20 : age < 7 ? 12 : age < 30 ? 6 : 0);
+            if (opened is { Count: > 0 }) score += 2 * HistoryScore(directory,name);
             foreach (var id in learned)
                 if (id.StartsWith("file:", StringComparison.Ordinal) && Path.GetFileName(id.AsSpan(5)).Equals(name,StringComparison.OrdinalIgnoreCase)
                     && id.AsSpan(5).Equals(path ??= Path.Join(directory,name),StringComparison.OrdinalIgnoreCase)) { score += 2000; break; }
         }
         target.Add(directory,name,path,category,size,ticks,score);
+    }
+
+    int HistoryScore(ReadOnlySpan<char> directory, ReadOnlySpan<char> name)
+    {
+        int length = directory.Length + name.Length + 1;
+        Span<char> path = length <= 512 ? stackalloc char[length] : new char[length];
+        return Path.TryJoin(directory,name,path,out int n) && opened!.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(path[..n],out var file)
+            ? FileRanking.OpenedScore(file,now) : 0;
     }
 
     static bool MatchesPath(ReadOnlySpan<char> directory, ReadOnlySpan<char> name, string text, bool wildcard)

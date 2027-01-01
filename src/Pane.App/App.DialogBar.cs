@@ -58,7 +58,7 @@ public sealed partial class App
         view.LayoutChanged += (_, _) => { if (dialogBarPanel is { Shown: true } && dialogBarInfo is { } i) PlaceDialogBar(i); };
         view.ReturnFocus += (_, _) => { if (dialogBarInfo is { } i) Native.SetForegroundWindow(i.Dialog); };
         view.Chosen += (_, x) => SearchMemory?.RecordFile(x.Query, x.Path);
-        view.ViewAll += (_, x) => { if (dialogBarInfo is { } i) ShowFiles(x.Query, x.Focus, i); };
+        view.ViewAll += (_, x) => { if (dialogBarInfo is { } i) ShowFiles(x.Query, x.Focus, i, DialogFolder(i)); };
         view.Browse = async (folder, token) =>
         {
             if (dialogBarService is not { } service || dialogBarInfo is not { FoldersOnly: true } i) return false;
@@ -153,7 +153,7 @@ public sealed partial class App
     void ShowDialogFilesDemo()
     {
         var sample = new Pane.DesignData.DialogSearchSample(Environment.GetEnvironmentVariable("PANE_DESIGN_DIALOG") ?? "open");
-        ShowFiles(Environment.GetEnvironmentVariable("PANE_DESIGN_QUERY") ?? "proj", null, sample.Current); // 不翻译：演示数据
+        ShowFiles(Environment.GetEnvironmentVariable("PANE_DESIGN_QUERY") ?? "proj", null, sample.Current, noFolder); // 不翻译：演示数据
     }
 
     // PANE_DESIGN_ARKE=1 / first 加上 Arke 组（199，见 FolderJumpSample.Compose）

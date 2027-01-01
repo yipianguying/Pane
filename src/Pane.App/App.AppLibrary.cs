@@ -22,7 +22,8 @@ public sealed partial class App
             !Store.DirectoryPath.StartsWith(@"C:\",StringComparison.OrdinalIgnoreCase))
             root = Store.DirectoryPath;
         var scope = Pane.Settings.WindowsMachine.Key(Environment.MachineName + "/" + Environment.UserDomainName + "/" + Environment.UserName)[..16];
-        localIndex = new(Path.Combine(root,"Pane","file-index",scope), () => launcherSearch?.SearchMemory);
+        localIndex = new(Path.Combine(root,"Pane","file-index",scope), () => launcherSearch?.SearchMemory,
+            habits: () => fileHabits, near: () => launcherFolder);
         localIndex.Changed += (sender,_) =>
         {
             if (sender is LocalFileIndex { Scanning: false })
@@ -30,16 +31,21 @@ public sealed partial class App
         };
         return localIndex;
     }
+    // 打开过的文件（issue 126）：启动器、文件窗口、对话框搜索排序共用一份
+    RecentFiles? recentFiles;
+    FileHabits? fileHabits;
     AppLibraryService? library;
     public IAppLibrary? AppLibrary => library;
 
     void EnsureSearch()
     {
-        sharedFiles ??= (ILauncherFiles?)LocalIndex() ?? new EverythingSearch(memory: () => launcherSearch?.SearchMemory);
+        sharedFiles ??= (ILauncherFiles?)LocalIndex() ?? new EverythingSearch(memory: () => launcherSearch?.SearchMemory, habits: () => fileHabits, near: () => launcherFolder);
         if (demo || launcherSearch != null) return;
         launcherSearch = new(Store, new ProcessLauncherIndex(Store.DirectoryPath), sharedFiles,
             new WindowsLauncherExecutor(c => queue.TryEnqueue(() => Command(c))), openTargets: OpenTargets,
             screenshotEnabled: () => Screenshot != null);
+        recentFiles = new();
+        fileHabits = new(() => launcherSearch?.SearchMemory, recentFiles, () => Store.Current.Launcher.LearnSelections);
         launcherSearch.ModuleActive = id => Modules.IsActive(id);
         launcherSearch.NoteProvider = () => Notes;
         launcherSearch.RecentFileProvider = () => Files;
@@ -54,6 +60,8 @@ public sealed partial class App
         launcherSearch?.Dispose();
         launcherSearch = null;
         sharedFiles = null;
+        fileHabits = null;
+        recentFiles = null;
     }
 
     string? armedCommand;

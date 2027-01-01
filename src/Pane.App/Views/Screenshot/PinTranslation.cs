@@ -2,7 +2,7 @@
 // 只用于静态图片贴图：本机识别带坐标的文字块 → 只把文字按块交给翻译服务 → 按块在原位置排版覆盖。
 // - 覆盖层放在图片上面的 Viewbox 里，坐标就是原图物理像素，贴图缩放时跟着缩；原图始终保留，随时切回（胶囊上的「原图」、按住空格、右键菜单）。
 // - 背景：Solid / Gradient 用采样色填平后写字；Complex（照片、纹理）用半透明卡片覆盖，不假装擦干净。
-// - 字号：从原行距推算起始字号，二分缩小到「原字号的 70%、且不小于 10 DIP」；还排不下就用最小字号截断，计入「未完整显示」，悬停看全文。
+// - 小图单块排不下时先借用选区余量，仍装不下则用已有译文对照阅读。大图保留原位排版和悬停全文。
 // - 竖排、单块翻译失败：不覆盖，留原图并描一圈虚线，计入「未完整显示」；整图倾斜或 AI 块数对不上：不覆盖，直接改开翻译窗口对照阅读。
 // - 胶囊（右上角，固定 DIP 大小）：识别中 / 翻译中 / 结果（译文 ｜ 原图、对照阅读、未完整显示数、服务商署名）/ 失败（原因 + 重试或前往设置）。
 //   悬停或选中贴图时展开，平时收成一个只写服务商的小标签（署名要求：译文显示时服务商名称始终可见）。
@@ -23,7 +23,7 @@ namespace Pane.Views.Screenshot;
 /// <summary>贴图原位译文的状态。None = 没有译文层；Recognizing / Translating = 进行中；Shown = 有结果（显示译文或原图看 <see cref="PinTranslation.ShowingOriginal"/>）；Failed = 失败，胶囊给原因。</summary>
 public enum PinTranslateState { None, Recognizing, Translating, Shown, Failed }
 
-internal sealed class PinTranslation
+internal sealed partial class PinTranslation
 {
     /// <summary>最小可读字号（DIP）。再小就截断、计入「未完整显示」。</summary>
     const double MinReadable = 10, MinRatio = 0.7, LineSpacing = 1.3, AngleLimit = 3;
@@ -43,9 +43,11 @@ internal sealed class PinTranslation
     (string Text, string? Button, Action? Act)? failure;
 
     /// <summary>覆盖层（放在图片上面，和图片一起缩放）。</summary>
-    internal UIElement Layer { get; }
+    internal FrameworkElement Layer { get; }
     /// <summary>右上角的胶囊（不缩放）。</summary>
-    internal UIElement Chrome => capsule;
+    internal FrameworkElement Chrome { get; }
+    internal bool Compact => image.Height <= 96 * dpi || image.Width <= 320 * dpi && image.Height <= 220 * dpi;
+    internal event Action? LayoutChanged;
     internal PinTranslateState State { get; private set; }
     internal bool ShowingOriginal => original;
     /// <summary>贴图正在显示译文（复制、保存据此给合成后的图）。</summary>
@@ -66,6 +68,11 @@ internal sealed class PinTranslation
             Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0xCC, 0x1C, 0x1C, 0x20)),
             BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1),
             Child = bar, OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(160) },
+        };
+        Chrome = new Viewbox
+        {
+            Child = capsule, Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly,
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
         };
     }
 
@@ -110,16 +117,30 @@ internal sealed class PinTranslation
             var target = Languages.AutoTarget(found.Result.Text, app.Store.Current.Ai.TranslateTarget);
             var done = await translator.TranslateBlocksAsync(new TranslationRequest(items, target, null, TranslationContext.Pin), cts.Token);
             if (cts != running) return;
-            result = done;
-            foreach (var item in done.Items) if (item.Text is { Length: > 0 } t) translated[item.Id] = t;
-            Paint(found, done);
-            State = PinTranslateState.Shown;
-            Layer.Opacity = 1;
-            Refresh();
+            ShowResult(found, done);
         }
         catch (OperationCanceledException) { if (cts == running) Remove(); }
         catch (TranslationException e) when (e.Problem == TranslationProblem.Mismatch) { if (cts == running) Fallback(layout?.Result.Text); }
         catch (Exception e) { if (cts == running) Fail(e); }
+    }
+
+    internal void ShowResult(OcrLayout found, TranslationBatchResult done)
+    {
+        layout = found;
+        result = done;
+        translated.Clear();
+        foreach (var item in done.Items) if (item.Text is { Length: > 0 } t) translated[item.Id] = t;
+        if (!Paint(found, done))
+        {
+            // 成功翻译的小选区即使铺满也放不下时，直接复用这一批译文，避免重复请求和截断。
+            Compare();
+            Remove();
+            return;
+        }
+        State = PinTranslateState.Shown;
+        Layer.Opacity = 1;
+        Refresh();
+        LayoutChanged?.Invoke();
     }
 
     /// <summary>原位排不了：改开翻译窗口（带识别出的全文），去掉覆盖层，提示一句。</summary>
@@ -171,6 +192,7 @@ internal sealed class PinTranslation
         Layer.Opacity = 0;
         State = PinTranslateState.None;
         Refresh();
+        LayoutChanged?.Invoke();
     }
 
     internal void Cancel() => running?.Cancel();
@@ -246,7 +268,7 @@ internal sealed class PinTranslation
 
     // ---------------- 排版 ----------------
 
-    void Paint(OcrLayout found, TranslationBatchResult done)
+    bool Paint(OcrLayout found, TranslationBatchResult done)
     {
         layer.Children.Clear();
         incomplete = 0;
@@ -254,6 +276,7 @@ internal sealed class PinTranslation
         // 比中位行距高出 40% 的块当标题，用半粗
         var heights = found.Blocks.Select(b => b.LineHeight).Order().ToList();
         double median = heights.Count > 0 ? heights[heights.Count / 2] : 0;
+        bool compareOnOverflow = Compact && found.Blocks.All(b => !b.Vertical && translated.ContainsKey(b.Id));
         foreach (var block in found.Blocks)
         {
             if (block.Vertical) { Mark(block, Strings.Pin_TranslateVertical); continue; }
@@ -262,11 +285,12 @@ internal sealed class PinTranslation
                 Mark(block, string.Format(Strings.Pin_TranslateBlockFailed, problems.TryGetValue(block.Id, out var p) ? TranslationText.Message(p) : Strings.Translate_Failed));
                 continue;
             }
-            Place(block, text, block.LineHeight >= median * 1.4);
+            if (!Place(block, text, block.LineHeight >= median * 1.4, compareOnOverflow, found.Blocks.Count == 1)) return false;
         }
+        return true;
     }
 
-    void Place(OcrBlock block, string text, bool heading)
+    bool Place(OcrBlock block, string text, bool heading, bool compareOnOverflow, bool single)
     {
         double pad = Math.Max(2, Math.Round(block.LineHeight * 0.15));
         var r = Inflate(block.Bounds, pad);
@@ -275,10 +299,12 @@ internal sealed class PinTranslation
         var fg = complex ? (Luma(block.Background) > 0.5 ? 0x141418u : 0xF2F2F5u) : Contrast(block.Foreground, bg) >= 3 ? block.Foreground : Luma(bg) > 0.5 ? 0x1B1B1Bu : 0xF5F5F5u;
 
         double scale = dpi, start = Math.Max(1, block.LineHeight / 1.35), min = Math.Min(start, Math.Max(start * MinRatio, MinReadable * scale));
-        double inner = Math.Max(1, r.Width - (complex ? 2 * pad : 0));
+        double border = complex ? Math.Max(1, scale) : 0;
+        double inset = complex ? pad + border : 0;
         var tb = new TextBlock
         {
-            Text = text, TextWrapping = TextWrapping.WrapWholeWords, FontFamily = (FontFamily)Application.Current.Resources["PaneFontUi"],
+            Text = text, TextWrapping = TextWrapping.Wrap, FontFamily = (FontFamily)Application.Current.Resources["PaneFontUi"],
+            LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
             FontWeight = heading ? FontWeights.SemiBold : FontWeights.Normal, Foreground = new SolidColorBrush(Color(fg, 0xFF)),
             VerticalAlignment = VerticalAlignment.Center, IsTextSelectionEnabled = false,
             TextAlignment = block.Align switch { OcrAlign.Center => TextAlignment.Center, OcrAlign.Right => TextAlignment.Right, _ => TextAlignment.Left },
@@ -286,12 +312,23 @@ internal sealed class PinTranslation
         };
         bool Fits(double size)
         {
+            // 测量与绘制共用行高、边框和内边距。允许长单词换行，避免单行宽度被裁掉却判为可用。
+            double inner = r.Width - 2 * inset;
+            double height = r.Height - 2 * border;
+            if (inner < size || height < size * LineSpacing - 0.5) return false;
             tb.FontSize = size;
             tb.LineHeight = size * LineSpacing;
             tb.Measure(new Size(inner, double.PositiveInfinity));
-            return tb.DesiredSize.Height <= r.Height + 0.5 && tb.DesiredSize.Width <= inner + 0.5;
+            return tb.DesiredSize.Height <= height + 0.5 && tb.DesiredSize.Width <= inner + 0.5;
         }
         double size = start;
+        // OCR 给的是墨迹边界。仅在小图只有一块且原框装不下时扩大，避免盖住相邻文字。
+        if (single && Compact && !Fits(min))
+        {
+            r = new ScreenRect(0, 0, image.Width, image.Height);
+            tb.TextAlignment = TextAlignment.Center;
+            tb.HorizontalAlignment = HorizontalAlignment.Center;
+        }
         if (!Fits(start))
         {
             // 二分：找能放下的最大字号
@@ -303,6 +340,7 @@ internal sealed class PinTranslation
             }
             else
             {
+                if (compareOnOverflow) return false;
                 // 最小字号也放不下：截断，悬停看全文
                 size = min;
                 tb.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -313,7 +351,6 @@ internal sealed class PinTranslation
         }
         tb.FontSize = size;
         tb.LineHeight = size * LineSpacing;
-        tb.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
 
         // 渐变背景：按两端采样色线性填，色差比单色小
         Brush fill = block is { Backdrop: OcrBackdrop.Gradient, Gradient: { } g }
@@ -332,12 +369,13 @@ internal sealed class PinTranslation
         if (complex)
         {
             box.BorderBrush = new SolidColorBrush(Luma(bg) > 0.5 ? Windows.UI.Color.FromArgb(0x1F, 0, 0, 0) : Windows.UI.Color.FromArgb(0x24, 0xFF, 0xFF, 0xFF));
-            box.BorderThickness = new Thickness(Math.Max(1, scale));
+            box.BorderThickness = new Thickness(border);
         }
         if (ToolTipService.GetToolTip(tb) is null) ToolTipService.SetToolTip(box, string.Format(Strings.Pin_TranslateOriginalTip, block.Text));
         Canvas.SetLeft(box, r.X);
         Canvas.SetTop(box, r.Y);
         layer.Children.Add(box);
+        return true;
     }
 
     /// <summary>没覆盖的块：原图照常露出，外面描一圈主题色虚线，悬停说明原因。</summary>

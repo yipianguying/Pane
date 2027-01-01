@@ -42,6 +42,7 @@
   </Target>
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/ScreenshotProbe.cs" Link="Diagnostics/ScreenshotProbe.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/ScreenshotMemoryProbe.cs" Link="Diagnostics/ScreenshotMemoryProbe.cs" /></ItemGroup>
+  <ItemGroup><Compile Include="../../tests/Pane.App.Probes/PinLayoutProbe.cs" Link="Diagnostics/PinLayoutProbe.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/GlassRecordingProbe.cs" Link="Diagnostics/GlassRecordingProbe.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/PanelKeysProbe.cs" Link="Diagnostics/PanelKeysProbe.cs" /></ItemGroup>
   <ItemGroup><Compile Include="../../tests/Pane.App.Probes/LauncherEditProbe.cs" Link="Diagnostics/LauncherEditProbe.cs" /></ItemGroup>

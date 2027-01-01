@@ -1,28 +1,29 @@
-﻿param([ValidateSet('jit','aot')][string]$Mode='jit',[switch]$HiddenChild,[string]$RunDirectory)
+param([ValidateSet('jit','aot')][string]$Mode='jit',[switch]$HiddenChild,[string]$RunDirectory)
 # 启动器卡片的 Ctrl+C（issue 145）：隐藏桌面 + 演示实例，固定源文和假译文，不联网、不读写系统剪贴板。
 $ErrorActionPreference='Stop'
 $repo=(Resolve-Path "$PSScriptRoot/../..").Path
-Add-Type -Path "$repo/experiments/027-idle/HiddenDesktop.cs"
+Add-Type -Path (Join-Path $PSScriptRoot 'ScreenshotProbeDesktop.cs')
 if (!$HiddenChild) {
     . "$repo/scripts/remove-tree.ps1"
     $scriptPath=$PSCommandPath
     Invoke-PaneTemporaryScope 'Pane-launcher-copy-' {
-        $code=[HiddenDesktop027]::Run((Get-Command powershell.exe).Source,@('-NoProfile','-ExecutionPolicy','Bypass','-File',$scriptPath,'-Mode',$Mode,'-HiddenChild','-RunDirectory',$env:TEMP),$repo,90000)
+        $code=[ScreenshotProbeDesktop]::Run((Get-Command pwsh.exe).Source,@('-NoProfile','-ExecutionPolicy','Bypass','-File',$scriptPath,'-Mode',$Mode,'-HiddenChild','-RunDirectory',$env:TEMP),$repo,90000)
         $result=Join-Path $env:TEMP 'result.txt'
         if (Test-Path -LiteralPath $result) { Get-Content -LiteralPath $result -Encoding UTF8 }
         if ($code) { throw "Launcher copy probe failed ($code)" }
     }
     return
 }
-[HiddenDesktop027]::Require()
+[ScreenshotProbeDesktop]::Require()
 . "$repo/src/Pane.App/scripts/common.ps1"
 $report=Join-Path $RunDirectory 'result.txt'
 $prefix=Join-Path $RunDirectory 'panel'
 $process=$null
 $code=0
 try {
-    $env:PANE_VERIFY='1'; $env:PANE_OBSERVE='1'; $env:PANE_DESIGN_TRANSLATE='ok'; $env:PANE_DESIGN_OPEN=''; $env:PANE_DESIGN_QUERY=''; $env:PANE_DESIGN_ATTACH=''
-    $env:PANE_BIN_DIR=Join-Path $repo 'src/Pane.App/bin'
+    $env:PANE_VERIFY='1'; $env:PANE_OBSERVE='1'; $env:PANE_DESIGN_TRANSLATE='ok'
+    $env:PANE_DESIGN_OPEN=$null; $env:PANE_DESIGN_QUERY=$null; $env:PANE_DESIGN_ATTACH=$null
+    if (!$env:PANE_BIN_DIR) { $env:PANE_BIN_DIR = Join-Path $repo 'src/Pane.App/bin' }
     $modules=@{launcher=$true; ai=$true; translation=$true}
     foreach ($id in 'app-library','gestures','super-panel','clipboard','rename','folder-jump','power-timer','memo','words','screenshot','json','cloud') { $modules[$id]=$false }
     $glass=@{TintOpacity=.2; LuminosityOpacity=.2; Saturation=1; Highlight=.5; Shadow=.5; ExtraBlur=0}

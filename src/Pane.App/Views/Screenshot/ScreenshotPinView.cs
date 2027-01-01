@@ -98,6 +98,8 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
     bool hidden;
     /// <summary>原位译文（PANE-47）：第一次在这张贴图上翻译时建，旋转后去掉。</summary>
     PinTranslation? translation;
+    const double TranslationBarHeight = 40;
+    int translationBarPixels;
     bool hovering;
 
     /// <summary>文字卡片最宽、最高（DIP），色卡大小。</summary>
@@ -419,13 +421,42 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
 
     void ApplySize()
     {
+        // 矮贴图的工具条单独放到图下方。原图和译文始终对齐，复制、保存仍只合成图片区域。
+        bool separate = !Folded && !PassThrough && translation is { State: PinTranslateState.Shown, Compact: true };
+        int previous = translationBarPixels;
+        translationBarPixels = separate ? (int)Math.Ceiling(TranslationBarHeight * DpiScale()) : 0;
+        if (picture != null && (separate || previous != 0))
+        {
+            picture.Margin = new Thickness(0, 0, 0, separate ? TranslationBarHeight : 0);
+            if (translation is { } t)
+            {
+                t.Layer.Margin = picture.Margin;
+                t.Chrome.VerticalAlignment = separate ? VerticalAlignment.Bottom : VerticalAlignment.Top;
+                t.Chrome.MaxHeight = separate ? TranslationBarHeight : double.PositiveInfinity;
+            }
+        }
         if (Folded)
         {
             int t = (int)Math.Round(ThumbSize * DpiScale());
             host.Resize(t, t);
             return;
         }
-        host.Resize(Math.Max(1, (int)Math.Round(natural.W * zoom)), Math.Max(1, (int)Math.Round(natural.H * zoom)));
+        int width = Math.Max(1, (int)Math.Round(natural.W * zoom));
+        int height = Math.Max(1, (int)Math.Round(natural.H * zoom)) + translationBarPixels;
+        host.Resize(width, height);
+        if (previous == 0 && separate && Native.GetWindowRect(host.Handle, out var bounds))
+        {
+            var monitor = GlassPanel.MonitorFromPoint(new GlassPanel.Point { X = bounds.Left, Y = bounds.Top }, 2);
+            var info = new GlassPanel.MonitorInfo { Size = Marshal.SizeOf<GlassPanel.MonitorInfo>() };
+            if (GlassPanel.GetMonitorInfoW(monitor, ref info) && bounds.Bottom > info.Work.Bottom)
+                MoveWindow(bounds.Left, Math.Max(info.Work.Top, info.Work.Bottom - height));
+        }
+    }
+
+    void UpdateTranslationSize()
+    {
+        if (!closing && (translationBarPixels != 0 || translation is { Compact: true, State: PinTranslateState.Shown }))
+            ApplySize();
     }
 
     public void ResetSize() => Zoom(1);
@@ -450,6 +481,7 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
         down = null;
         h.SetClickThrough(on);
         UpdateFrame();
+        UpdateTranslationSize();
         UpdateTranslationChrome();
         app.PinsChanged(this);
     }
@@ -489,6 +521,7 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
     {
         if (translation is null) return;
         translation.Remove();
+        translation.LayoutChanged -= UpdateTranslationSize;
         translation.CopyRequested -= CopyTranslation;
         root.Children.Remove(translation.Layer);
         root.Children.Remove(translation.Chrome);
@@ -584,15 +617,21 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
     internal void TranslateInPlace()
     {
         if (Kind != PinKind.Image) return;
+        EnsureTranslation().Start();
+        UpdateTranslationChrome();
+    }
+
+    PinTranslation EnsureTranslation()
+    {
         if (translation == null)
         {
             translation = new PinTranslation(app, Image, DpiScale());
+            translation.LayoutChanged += UpdateTranslationSize;
             translation.CopyRequested += CopyTranslation;
             root.Children.Insert(picture is null ? 0 : root.Children.IndexOf(picture) + 1, translation.Layer);
             root.Children.Add(translation.Chrome);
         }
-        translation.Start();
-        UpdateTranslationChrome();
+        return translation;
     }
 
     void UpdateTranslationChrome()
@@ -625,7 +664,7 @@ public sealed partial class ScreenshotPinView : UserControl, IPinTarget
 
     PinMemo Memo()
     {
-        var at = Native.GetWindowRect(host.Handle, out var r) ? new ScreenRect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top) : new ScreenRect(0, 0, natural.W, natural.H);
+        var at = Native.GetWindowRect(host.Handle, out var r) ? new ScreenRect(r.Left, r.Top, r.Right - r.Left, r.Bottom - r.Top - translationBarPixels) : new ScreenRect(0, 0, natural.W, natural.H);
         var saved = content with { Image = content.Kind == PinContentKind.Image ? Image : content.Image };
         return new PinMemo(saved, at, zoom, Opacity100, Group);
     }
