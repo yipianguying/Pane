@@ -55,6 +55,11 @@ void Policy(){
     auto browse=std::vector<Control>{{H(1),nullptr,L"SHBrowseForFolder ShellNameSpace Control",0},{H(2),H(1),L"SysTreeView32",100},{H(3),nullptr,L"Button",IDOK},{H(4),nullptr,L"ComboBox",13006},{H(5),H(4),L"Edit",1001}};
     Check(!pane::folderjump::Filename(L"#32770",browse),"legacy folder browser with edit rejected");browse.resize(3);
     Check(!pane::folderjump::Filename(L"#32770",browse),"legacy tree only browser rejected");
+    browse.push_back({H(6),nullptr,L"Static",14146});
+    browse.push_back({H(7),nullptr,L"Button",IDCANCEL});
+    Check(ResolveDialog(L"#32770",L"Nimbeam.exe",browse).kind==DialogKind::FolderTree,"系统目录树识别");
+    browse[1].parent=H(6);
+    Check(!ResolveDialog(L"#32770",L"Nimbeam.exe",browse),"无关树控件不接管");
     Hotkeys keys;int registrations=0,unregistrations=0;std::vector<int> freed;
     auto reg=[&](int id){registrations++;return id==1;};auto unreg=[&](int id){unregistrations++;freed.push_back(id);};
     keys.Change(nullptr,reg,unreg);Check(registrations==0,"ordinary foreground no registration");
@@ -230,12 +235,27 @@ void RealDialog(int kind,const std::wstring& start,const std::wstring& target,bo
         }
         if(!dialog){PostThreadMessageW(mainThread,WM_QUIT,0,0);return;}
         ShowWindow(dialog,SW_SHOWNOACTIVATE);Sleep(500);
+        // 低配机器上系统文件窗口可能仍在创建控件，按实际识别条件等待，最长再等两秒。
+        for(int i=0;i<50&&kind<6&&IsWindow(dialog)&&!Filename(dialog);i++)Sleep(40);
         EnumChildWindows(dialog,[](HWND w,LPARAM)->BOOL{
             int depth=0;for(auto p=GetParent(w);p&&Class(p)!=L"#32770";p=GetParent(p))depth++;
             char type[128]{};GetClassNameA(w,type,128);logFile<<std::string(depth*2,' ')<<type<<" id="<<GetDlgCtrlID(w)<<" visible="<<IsWindowVisible(w)<<std::endl;return TRUE;
         },0);
         auto edit=Filename(dialog);found=edit!=nullptr;DWORD_PTR result=0;
-        if(kind>=6){jumped=PaneFolderJumpTo(dialog,target.c_str())==1;logFile<<"browse recognized="<<found<<" jumped="<<jumped<<std::endl;PostMessageW(dialog,WM_COMMAND,IDCANCEL,0);return;}
+        if(kind>=6){
+            found=ResolveDialog(dialog).kind==DialogKind::FolderTree;
+            jumped=WorkspaceJump(dialog,target);
+            if(kind==8){
+                DialogTracker tracker;
+                tracker.Describe(dialog);
+                Check(tracker.foldersOnly&&!tracker.save,"只搜索文件夹");
+                Check(!Jump(dialog,start.c_str(),true),"不自动改变初始位置");
+                Check(IsWindowVisible(dialog)!=FALSE,"跳转不自动提交");
+            }
+            logFile<<"browse recognized="<<found<<" jumped="<<jumped<<std::endl;
+            PostMessageW(dialog,WM_COMMAND,kind==8&&jumped?IDOK:IDCANCEL,0);
+            return;
+        }
         if(!found){PostMessageW(dialog,WM_CLOSE,0,0);return;}
         Send(edit,WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"原文件名.txt"),result);
         // 模拟菜单已经拿走前台，仍然只在隐藏桌面创建和激活测试窗口。
@@ -250,19 +270,24 @@ void RealDialog(int kind,const std::wstring& start,const std::wstring& target,bo
         jumped=workspace?WorkspaceJump(dialog,target):PaneFolderJumpTo(dialog,target.c_str())==1;
         wchar_t text[256]{};Send(edit,WM_GETTEXT,256,reinterpret_cast<LPARAM>(text),result);restored=std::wstring(text)==L"原文件名.txt";
         foreground=GetForegroundWindow()==dialog;
-        if(legacy){wchar_t path[32768]{};Send(dialog,CDM_GETFOLDERPATH,32768,reinterpret_cast<LPARAM>(path),result);navigated=Key(path)==Key(target);logFile<<"legacy path result="<<result<<" length="<<wcslen(path)<<" matchesStart="<<(Key(path)==Key(start))<<std::endl;}
+        if(legacy){wchar_t path[32768]{};Send(dialog,CDM_GETFOLDERPATH,32768,reinterpret_cast<LPARAM>(path),result);navigated=path[0]&&std::filesystem::equivalent(path,target);logFile<<"legacy path result="<<result<<" length="<<wcslen(path)<<" matchesStart="<<(Key(path)==Key(start))<<std::endl;}
         else{std::lock_guard<std::mutex> lock(folderMutex);navigated=!observed.empty()&&std::filesystem::equivalent(observed,target);}
         if(kind==5)restored=std::wstring(text)==std::filesystem::path(target).filename().wstring();
         DestroyWindow(other);PostMessageW(dialog,WM_CLOSE,0,0);
     });
     if(kind>=6){
-        BROWSEINFOW info{};info.ulFlags=BIF_RETURNONLYFSDIRS|(kind==6?BIF_NEWDIALOGSTYLE|BIF_EDITBOX:0);
-        PIDLIST_ABSOLUTE root=nullptr;SHParseDisplayName(start.c_str(),nullptr,&root,0,nullptr);info.pidlRoot=root;
+        BROWSEINFOW info{};info.ulFlags=BIF_RETURNONLYFSDIRS|(kind==6?BIF_NEWDIALOGSTYLE|BIF_EDITBOX:kind==8?BIF_NEWDIALOGSTYLE:0);
+        PIDLIST_ABSOLUTE root=nullptr;SHParseDisplayName(start.c_str(),nullptr,&root,0,nullptr);info.pidlRoot=kind==8?nullptr:root;info.lpszTitle=L"选择";
         info.lpfn=[](HWND window,UINT message,LPARAM,LPARAM)->int{
-            if(message==BFFM_INITIALIZED){ShowWindow(window,SW_SHOWNOACTIVATE);SetTimer(window,44,2000,[](HWND w,UINT,UINT_PTR id,DWORD){KillTimer(w,id);EndDialog(w,IDCANCEL);});}
+            if(message==BFFM_INITIALIZED){ShowWindow(window,SW_SHOWNOACTIVATE);SetTimer(window,44,12000,[](HWND w,UINT,UINT_PTR id,DWORD){KillTimer(w,id);EndDialog(w,IDCANCEL);});}
             return 0;
         };
-        auto result=SHBrowseForFolderW(&info);CoTaskMemFree(result);CoTaskMemFree(root);
+        auto result=SHBrowseForFolderW(&info);
+        if(kind==8){
+            wchar_t path[MAX_PATH]{};
+            navigated=result&&SHGetPathFromIDListW(result,path)&&std::filesystem::equivalent(path,target);
+        }
+        CoTaskMemFree(result);CoTaskMemFree(root);
     }else if(legacy){
         wchar_t file[1024]{};OPENFILENAMEW ofn{};ofn.lStructSize=sizeof(ofn);ofn.lpstrFile=file;ofn.nMaxFile=1024;ofn.lpstrInitialDir=start.c_str();ofn.lpstrFilter=L"All\0*.*\0\0";ofn.Flags=OFN_EXPLORER|OFN_NOCHANGEDIR|OFN_DONTADDTORECENT|OFN_ENABLEHOOK;ofn.lpfnHook=[](HWND,UINT,WPARAM,LPARAM)->UINT_PTR{return 0;};GetOpenFileNameW(&ofn);
     }else{
@@ -281,6 +306,7 @@ void RealDialog(int kind,const std::wstring& start,const std::wstring& target,bo
     }
     driver.join();
     if(workspace)Check(missedAddressKeys>=2,"workspace retries missed address activation");
+    if(kind==8){Check(found&&jumped,"识别树形选择器并跨进程导航");Check(navigated,"手动确认返回精确目录");return;}
     if(kind>=6){Check(!found&&!jumped,"real legacy folder browser not taken over");return;}
     Check(found,"real filename recognized");Check(background,"dialog not foreground before jump");Check(jumped,"jump returns success");Check(navigated,"real folder navigated");Check(restored,"filename restored");
     if(!legacy){Check(fileOk==0,"navigation did not submit selection");Check(overwrite==0,"navigation did not request overwrite");Check(shown==HRESULT_FROM_WIN32(ERROR_CANCELLED),"dialog remained open until fixture cancelled");}
@@ -562,7 +588,7 @@ int wmain(int argc,wchar_t** argv) try {
     TestTempDirectory fixture(L"Pane038-");
     auto root=fixture.path().wstring();auto target=root+L"\\目标目录";
     CreateDirectoryW(target.c_str(),nullptr);
-    for(int kind=0;kind<8;kind++)RealDialog(kind,root,target);
+    for(int kind=0;kind<=8;kind++)RealDialog(kind,root,target);
     Check(!PaneFolderJumpTo(nullptr,target.c_str()),"closed dialog ignored");
     Lifecycle();for(int mode=0;mode<8;mode++)AutomaticDialog(mode,root,target);DelayedRecognition(root);if(!skipGlobalKeys)Conflict(root);Idle();
     auto busy=std::filesystem::path(root)/L"busy";std::filesystem::create_directory(busy);

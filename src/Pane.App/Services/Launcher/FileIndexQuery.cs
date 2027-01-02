@@ -18,6 +18,7 @@ internal sealed class FileIndexQuery
     readonly DateTimeOffset now = DateTimeOffset.UtcNow;
     readonly string? near;
     readonly FrozenDictionary<string, OpenedFile>? opened;
+    readonly FrozenDictionary<string,int>? openCounts;
     readonly HashSet<string> removed;
     readonly HashSet<string> removedTrees;
     readonly bool listing;
@@ -26,19 +27,21 @@ internal sealed class FileIndexQuery
     internal bool BlockMatched { get; set; }
 
     internal FileIndexQuery(FileQuery query, int offset, int count, string[] ids, bool dialog, bool listing,
-        HashSet<string> removed, HashSet<string> removedTrees, FrozenDictionary<string, OpenedFile>? opened = null)
+        HashSet<string> removed, HashSet<string> removedTrees, FrozenDictionary<string, OpenedFile>? opened = null,
+        FrozenDictionary<string,int>? openCounts = null)
     {
         this.query = query;
         near = FileRanking.NearPrefix(query.Near);
         this.opened = opened;
+        this.openCounts = openCounts;
         this.removed = removed;
         this.removedTrees = removedTrees;
         this.listing = listing;
         skip = offset;
         take = count;
         learned = ids;
-        files = new(checked(skip + take), listing && query.Sort == FileSort.Relevance);
-        directories = dialog ? new(8, false) : null;
+        files = new(checked(skip + take), query, listing);
+        directories = dialog ? new(8, query, false) : null;
         var text = query.Text.Trim().Replace('/', '\\');
         if (text.Length >= 2 && text[0] == '"' && text[^1] == '"') text = text[1..^1];
         pathQuery = text.Contains('\\');
@@ -98,9 +101,14 @@ internal sealed class FileIndexQuery
         if (query.Category != FileCategory.All && category != query.Category) return;
         var target = folder && directories != null ? directories : files;
         if (target.Limit == 0) return;
-        long score = 0;
-        if (query.Sort == FileSort.Modified) score = ticks;
-        else if (!listing)
+        long score = query.Sort switch
+        {
+            FileSort.Modified => ticks,
+            FileSort.Size => size,
+            FileSort.OpenCount when openCounts is { Count: > 0 } => CountOpens(directory,name),
+            _ => 0
+        };
+        if (query.Sort == FileSort.Relevance && !listing)
         {
             int depth = 0;
             bool clutter = false;
@@ -122,6 +130,14 @@ internal sealed class FileIndexQuery
                     && id.AsSpan(5).Equals(path ??= Path.Join(directory,name),StringComparison.OrdinalIgnoreCase)) { score += 2000; break; }
         }
         target.Add(directory,name,path,category,size,ticks,score);
+    }
+
+    int CountOpens(ReadOnlySpan<char> directory, ReadOnlySpan<char> name)
+    {
+        int length = directory.Length + name.Length + 1;
+        Span<char> path = length <= 512 ? stackalloc char[length] : new char[length];
+        return Path.TryJoin(directory,name,path,out int n) && openCounts!.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(path[..n],out int count)
+            ? count : 0;
     }
 
     int HistoryScore(ReadOnlySpan<char> directory, ReadOnlySpan<char> name)
@@ -157,17 +173,36 @@ internal sealed class FileIndexQuery
         return new(hits, counts[(int)query.Category], Enum.GetValues<FileCategory>().ToDictionary(c => c, c => counts[(int)c]));
     }
 
-    sealed class Top(int limit, bool byName) : IComparer<(FileHit Hit,long Score)>
+    sealed class Top(int limit, FileQuery query, bool listing) : IComparer<(FileHit Hit,long Score)>
     {
         PriorityQueue<FileHit,(FileHit Hit,long Score)>? queue;
         public int Limit => limit;
 
         public int Compare((FileHit Hit,long Score) x, (FileHit Hit,long Score) y)
         {
-            int order = x.Score.CompareTo(y.Score);
-            if (order == 0 && !byName) order = y.Hit.Name.Length.CompareTo(x.Hit.Name.Length);
-            if (order == 0) order = StringComparer.OrdinalIgnoreCase.Compare(y.Hit.Name,x.Hit.Name);
-            return order != 0 ? order : StringComparer.OrdinalIgnoreCase.Compare(y.Hit.Path,x.Hit.Path);
+            return Compare(Path.GetDirectoryName(x.Hit.Path.AsSpan()), x.Hit.Name, x.Score, y);
+        }
+
+        // 堆顶是当前页最差的一项。入堆前与堆内使用同一规则，平局按名称和所在目录稳定分页。
+        int Compare(ReadOnlySpan<char> directory, ReadOnlySpan<char> name, long score, (FileHit Hit,long Score) other)
+        {
+            // 大多数候选的分数或名称足以判断是否入堆，只有比较路径时才拆出父目录。
+            int order = query.Sort switch
+            {
+                FileSort.Name => name.CompareTo(other.Hit.Name,StringComparison.OrdinalIgnoreCase),
+                FileSort.Path => directory.CompareTo(Path.GetDirectoryName(other.Hit.Path.AsSpan()),StringComparison.OrdinalIgnoreCase),
+                _ => score.CompareTo(other.Score)
+            };
+            if (order != 0)
+            {
+                // 文件夹没有大小，始终放在有大小的文件之后。
+                if (query.Sort == FileSort.Size && (score < 0 || other.Score < 0)) return order;
+                return query.Sort == FileSort.Relevance || query.IsDescending ? order : -order;
+            }
+            if (query.Sort == FileSort.Relevance && !listing) order = other.Hit.Name.Length.CompareTo(name.Length);
+            if (order == 0) order = other.Hit.Name.AsSpan().CompareTo(name,StringComparison.OrdinalIgnoreCase);
+            if (order == 0) order = Path.GetDirectoryName(other.Hit.Path.AsSpan()).CompareTo(directory,StringComparison.OrdinalIgnoreCase);
+            return order;
         }
 
         public void Add(ReadOnlySpan<char> directory, ReadOnlySpan<char> name, string? path, FileCategory category, long size, long ticks, long score)
@@ -176,17 +211,12 @@ internal sealed class FileIndexQuery
             if (queue.Count == limit)
             {
                 queue.TryPeek(out _, out var worst);
-                if (score < worst.Score) return;
-                if (score == worst.Score)
-                {
-                    int cmp = byName ? 0 : name.Length.CompareTo(worst.Hit.Name.Length);
-                    if (cmp == 0) cmp = name.CompareTo(worst.Hit.Name,StringComparison.OrdinalIgnoreCase);
-                    if (cmp > 0 || cmp == 0 && StringComparer.OrdinalIgnoreCase.Compare(path ??= Path.Join(directory,name),worst.Hit.Path) >= 0) return;
-                }
+                if (Compare(directory,name,score,worst) <= 0) return;
                 queue.Dequeue();
             }
             var hit = new FileHit(path ?? Path.Join(directory,name), name.ToString(), category, size < 0 ? null : size,
-                ticks > 0 && ticks <= DateTime.MaxValue.Ticks ? new DateTimeOffset(ticks,TimeSpan.Zero) : null);
+                ticks > 0 && ticks <= DateTime.MaxValue.Ticks ? new DateTimeOffset(ticks,TimeSpan.Zero) : null)
+                { OpenCount = query.Sort == FileSort.OpenCount ? (uint)score : null };
             queue.Enqueue(hit,(hit,score));
         }
 

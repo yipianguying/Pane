@@ -16,7 +16,8 @@ static partial class Program
                 rows=rows.Where(hit=>hit.Category!=FileCategory.Folder&&extensions.Contains(Path.GetExtension(hit.Name).TrimStart('.')));
             }else Check(query==parent,"查询限定到指定的父目录");
             var ordered=sort switch{
-                1=>rows.OrderBy(hit=>hit.Name,StringComparer.Ordinal),
+                1 or 3 or 20=>rows.OrderBy(hit=>hit.Name,StringComparer.Ordinal),
+                6=>rows.OrderByDescending(hit=>hit.Size),
                 14=>rows.OrderByDescending(hit=>hit.Modified),
                 _=>throw new Exception("排序参数不正确")
             };
@@ -55,7 +56,11 @@ static partial class Program
             foreach(var sort in Enum.GetValues<FileSort>()){
                 var page=await service.SearchAsync(new(folder,category,sort),0,50,default);
                 var matches=children.Where(hit=>category==FileCategory.All||category==hit.Category);
-                var ordered=sort==FileSort.Modified?matches.OrderByDescending(hit=>hit.Modified):matches.OrderBy(hit=>hit.Name,StringComparer.Ordinal);
+                var ordered=sort switch{
+                    FileSort.Modified=>matches.OrderByDescending(hit=>hit.Modified),
+                    FileSort.Size=>matches.OrderByDescending(hit=>hit.Size),
+                    _=>matches.OrderBy(hit=>hit.Name,StringComparer.Ordinal)
+                };
                 Check(page.Total==matches.Count()+1&&page.Items.Select(hit=>hit.Path).SequenceEqual(ordered.Select(hit=>hit.Path).Prepend(folder).Take(50)),"分类与排序 "+category+" "+sort);
             }
             foreach(var (input,path) in new[]{

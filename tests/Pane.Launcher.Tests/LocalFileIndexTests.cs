@@ -69,7 +69,32 @@ static partial class Program
             _ = usage.Current;
             await usage.Loading;
             Check((await Find("abc")).Items[0].Path == frequent,"跨关键词提升常用文件");
+            Task<FilePage> Sort(FileSort field,bool? desc=null,int offset=0,int count=50,string text="abc") =>
+                service.SearchAsync(new(text,FileCategory.All,field,Descending:desc),offset,count,default);
+            memory.RecordFile("同一文件",frequent);
+            memory.RecordFile("另一个",nearby);
+            var byCount = await Sort(FileSort.OpenCount);
+            Check(byCount.Items[0].Path==frequent && byCount.Items[0].OpenCount==2 && byCount.Items[1].Path==nearby &&
+                byCount.Items[1].OpenCount==1,"未加载最近文件也能立即按搜索记忆次数排序");
+            Check((await Sort(FileSort.OpenCount,false,130)).Items.Single().Path==frequent,"次数升序翻页");
+            Check((await Sort(FileSort.OpenCount,text:root.FullName)).Items[1].Path==frequent,"列目录时首行保留目录本身");
+            Check((await Sort(FileSort.Size,text:"报告")).Items[0].Path==first &&
+                (await Sort(FileSort.Size,false,text:"报告")).Items[2].Category==FileCategory.Folder,"目录没有大小，正反排序均置后");
+            Check((await Sort(FileSort.Modified,false,text:"报告")).Items[0].Path==first,"时间升序");
+            Check((await Sort(FileSort.Path,true)).Items[0].Path==nearby &&
+                (await Sort(FileSort.Path,false,130)).Items.Single().Path==nearby,"按所在目录排序，覆盖增量索引");
+            foreach(var field in Enum.GetValues<FileSort>().Where(f=>f!=FileSort.Relevance))
+            foreach(bool descending in new[]{false,true})
+            {
+                var ordered = (await Sort(field,descending,0,150)).Items;
+                var paged = new List<string>();
+                for(int start=0;start<131;start+=50)
+                    paged.AddRange((await Sort(field,descending,start)).Items.Select(h=>h.Path));
+                Check(paged.Distinct().Count()==131 && paged.SequenceEqual(ordered.Select(h=>h.Path)),"单字段排序先排后分页");
+            }
+            Check((await Sort(FileSort.Name,true)).Items[0].Path==nearby && (await Sort(FileSort.Name)).Items[0].Name=="abc-000.txt","名称双向");
             learn = false;
+            Check((await Sort(FileSort.OpenCount)).Items.All(h=>h.OpenCount==0),"关闭学习后不读取历史次数");
             Check((await Find("abc")).Items[0].Path != frequent,"关闭学习后立即撤销加分");
             File.Delete(nearby);
             await Wait(async () => (await Find("abc-999")).Total == 0);
@@ -94,6 +119,32 @@ static partial class Program
             Console.WriteLine("PASS local file index: filters, ranking, pagination, launcher, dialog, watcher, cancellation, rebuild");
         }
         finally { index.Dispose(); await index.Completion; }
+    }
+
+    // 只读已完成的索引，不启动扫描器或文件监视，不打印用户路径。
+    static void ReadIndex(string snapshot)
+    {
+        using var stream = FileIndexStorage.Open(snapshot,out var entries);
+        var buffer = new byte[FileIndexStorage.BlockSize];
+        Console.WriteLine($"索引条数 {entries}");
+        foreach(string term in new[]{"Pane","文档","a"})
+        {
+            int? total = null;
+            foreach(var field in Enum.GetValues<FileSort>())
+            {
+                stream.Position = 0;
+                var search = new FileIndexQuery(new(term,FileCategory.All,field),0,50,[],false,false,[],[]);
+                var allocated = GC.GetAllocatedBytesForCurrentThread();
+                var timer = Stopwatch.StartNew();
+                FileIndexStorage.Read(stream,buffer,search,default,null,null);
+                var page = search.Result();
+                timer.Stop();
+                long bytes = GC.GetAllocatedBytesForCurrentThread()-allocated;
+                total ??= page.Total;
+                Check(total==page.Total && page.Items.Count==Math.Min(50,page.Total),"排序不改变总数");
+                Console.WriteLine($"关键词 {term} 排序 {field} 命中 {total} 耗时 {timer.ElapsedMilliseconds} 毫秒 分配 {bytes/1024} KiB");
+            }
+        }
     }
 
     static async Task IndexBenchmark(string cache)

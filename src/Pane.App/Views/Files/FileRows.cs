@@ -118,8 +118,8 @@ public sealed partial class FileRow : INotifyPropertyChanged
     /// <summary>今天改过的文件，时间加粗（issue 60）。</summary>
     public Windows.UI.Text.FontWeight ModifiedWeight => Hit.Opened is null && Hit.Modified is { } m && m.ToLocalTime().Date == DateTime.Today ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
     // 文件夹的类型已经写在行尾标签里，大小这一行不再写「文件夹」
-    public string Size => FileKinds.Size(Hit.Size);
-    public Visibility SizeVisibility => Hit.Category == FileCategory.Folder ? Visibility.Collapsed : Visibility.Visible;
+    public string Size => Hit.OpenCount is { } count ? string.Format(Strings.Files_OpenCount, count) : FileKinds.Size(Hit.Size);
+    public Visibility SizeVisibility => Hit.OpenCount == null && Hit.Category == FileCategory.Folder ? Visibility.Collapsed : Visibility.Visible;
     public string? TypeTag => FileKinds.TypeTag(Hit.Name, Hit.Category == FileCategory.Folder);
     public Visibility TypeTagVisibility => TypeTag is null ? Visibility.Collapsed : Visibility.Visible;
     public string Glyph => FileKinds.Glyph(Hit.Category);

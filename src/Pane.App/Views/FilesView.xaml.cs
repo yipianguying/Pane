@@ -38,6 +38,8 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
     readonly SlidingHighlight listHighlight, railHighlight, railHover;
     FileCategory category = FileCategory.All;
     FileSort sort = FileSort.Relevance;
+    bool? descending;
+    bool composing;
     int selected = -1, total;
     // 120：关键词是完整文件夹路径时，第一行是这个文件夹本身，底部数量只算它里面的（Total 多算了这一行）
     bool listingFolder;
@@ -64,6 +66,9 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
         categories[0].IsSelected = true;
         debounce = new DispatcherQueueTimerHolder(DispatcherQueue, TimeSpan.FromMilliseconds(120), () => _ = Search());
         previewDebounce = new DispatcherQueueTimerHolder(DispatcherQueue, TimeSpan.FromMilliseconds(80), () => _ = LoadPreview());
+        Input.TextCompositionStarted += (_, _) => BeginComposition();
+        Input.TextCompositionEnded += (_, _) => EndComposition();
+        Input.LostFocus += (_, _) => EndComposition();
         previewSwitch = new PaneSwitch(true, SwitchProto.Background, SwitchProto.BorderBrush, AccentProto.Background) { RenderTransform = new ScaleTransform { ScaleX = 0.8, ScaleY = 0.8, CenterY = 11 } };
         previewSwitch.Toggled += (_, on) => SetPreviewVisible(on);
         PreviewToggle.Children.Add(previewSwitch);
@@ -114,7 +119,12 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
     public UIElement? DragRegion => Head;
     public void OnShowing(PanelShowContext context) { }
     public void OnShown() => Input.Focus(FocusState.Programmatic);
-    public void OnHidden() { pending?.Cancel(); previewPending?.Cancel(); }
+    public void OnHidden()
+    {
+        composing = false;
+        SortOptions.Visibility = Visibility.Collapsed;
+        CancelEditWork();
+    }
 
     // 永久销毁时由宿主调用（GlassPanel.Dispose，055 起能力停用、二级窗口关闭都会销毁视图）。
     // 不能只靠 Unloaded：内容岛直接释放时它不一定来。退订常驻对象的事件、停计时器、取消任务、释放附着的合成视觉
@@ -168,7 +178,7 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
         UpdateActions();
     }
 
-    FileQuery Query(string q) => new(q, category, sort, dialog?.FoldersOnly == true ? null : dialog?.Extensions, dialog?.FoldersOnly == true, near);
+    FileQuery Query(string q) => new(q, category, sort, dialog?.FoldersOnly == true ? null : dialog?.Extensions, dialog?.FoldersOnly == true, near, descending);
 
     enum How { Enter, Shift, Ctrl }
 
@@ -223,10 +233,37 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
 
     // ---------------- 搜索 ----------------
 
+    void CancelEditWork()
+    {
+        debounce.Stop();
+        previewDebounce.Stop();
+        if (pending is { } previous) _ = previous.CancelAsync();
+        if (previewPending is { } preview) _ = preview.CancelAsync();
+    }
+
+    void BeginComposition()
+    {
+        composing = true;
+        CancelEditWork();
+    }
+
+    void EndComposition()
+    {
+        if (!composing) return;
+        composing = false;
+        ScheduleSearch();
+    }
+
     void OnTextChanged(object sender, TextChangedEventArgs e)
     {
-        if (pending is { } previous) _ = previous.CancelAsync();
-        HideDelete();
+        if (!composing) ScheduleSearch();
+    }
+
+    void ScheduleSearch()
+    {
+        CancelEditWork();
+        SortOptions.Visibility = Visibility.Collapsed;
+        if (Input.Text.Length > 0 && hintsForEmpty) HideDelete();
         debounce.Restart();
         if ((Input.Text.Length == 0) != hintsForEmpty) FillHints();
     }
@@ -249,8 +286,8 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
 
     async Task Search()
     {
-        debounce.Stop();
-        pending?.Cancel();
+        if (composing) return;
+        CancelEditWork();
         var cts = pending = new CancellationTokenSource();
         var q = Input.Text.Trim();
         rows.Clear();
@@ -270,12 +307,12 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
         FilePage page;
         try
         {
-            near = folder is null ? null : await Services.Launcher.CurrentFolder.Within(folder, 100, cts.Token);
+            near = sort != FileSort.Relevance || folder is null ? null : await Services.Launcher.CurrentFolder.Within(folder, 100, cts.Token);
             page = await search.SearchAsync(Query(q), 0, Batch, cts.Token);
         }
         catch (OperationCanceledException) { return; }
-        catch (FileSearchUnavailableException ex) { if (cts == pending) { Bind(); ShowEmpty(ex.Message); } return; }
-        catch (Exception ex) { if (cts == pending) { Bind(); ShowEmpty(string.Format(Strings.Files_SearchError, App.FailureReason(ex) ?? Strings.Common_UnexpectedProblem)); } return; }
+        catch (FileSearchUnavailableException ex) { if (cts == pending && !cts.IsCancellationRequested) { Bind(); ShowEmpty(ex.Message); } return; }
+        catch (Exception ex) { if (cts == pending && !cts.IsCancellationRequested) { Bind(); ShowEmpty(string.Format(Strings.Files_SearchError, App.FailureReason(ex) ?? Strings.Common_UnexpectedProblem)); } return; }
         if (cts.IsCancellationRequested) return;
         total = page.Total;
         listingFolder = page.Folder is not null;
@@ -317,7 +354,8 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
     {
         recentMode = on;
         SortButton.IsEnabled = !on;
-        SortText.Text = on ? Strings.Files_SortOpened : sort == FileSort.Relevance ? Strings.Files_SortRelevance : Strings.Files_SortModified;
+        if (on) SortOptions.Visibility = Visibility.Collapsed;
+        SortText.Text = on ? Strings.Files_SortOpened : SortLabel(sort);
     }
 
     // 分类数量服务在后台算（第一页先给 null，021），没有「算完了」的通知：每 100ms 用同一关键词再要一次（只要 1 条，读它的缓存），最多约 2.5 秒
@@ -333,7 +371,8 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
             {
                 await Task.Delay(100, cts.Token);   // 服务算数量约 0.2 秒（021 实测），每 100ms 读一次缓存，数字约 0.25 秒内出来
                 var page = await search.SearchAsync(Query(q), 0, 1, cts.Token);
-                if (cts != pending || page.Counts is null) continue;
+                if (cts != pending || cts.IsCancellationRequested) return;
+                if (page.Counts is null) continue;
                 foreach (var c in categories) c.SetCount(page.Counts.GetValueOrDefault(c.Category));
                 countsQuery = CountsKey(q);
                 return;
@@ -342,7 +381,7 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
             catch (Exception) { break; }
         }
         // 出错或一直没算好：旧关键词的数字不能留着冒充，清掉
-        if (cts == pending) { foreach (var c in categories) c.SetCount(null); countsQuery = null; }
+        if (cts == pending && !cts.IsCancellationRequested) { foreach (var c in categories) c.SetCount(null); countsQuery = null; }
     }
 
     void Append(IEnumerable<FileHit> hits)
@@ -397,7 +436,7 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
 
     async Task LoadMore()
     {
-        if (loading || search is null || rows.Count == 0 || rows.Count >= total) return;
+        if (composing || pending?.IsCancellationRequested == true || loading || search is null || rows.Count == 0 || rows.Count >= total) return;
         loading = true;
         var cts = pending;
         try
@@ -460,11 +499,55 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
         Input.Focus(FocusState.Programmatic);
     }
 
-    void OnSort(object sender, RoutedEventArgs e)
+    static readonly FileSort[] sortFields = [FileSort.Relevance, FileSort.Name, FileSort.Path, FileSort.Size, FileSort.Modified, FileSort.OpenCount];
+
+    string SortLabel(FileSort field)
+    {
+        var label = field switch
+        {
+            FileSort.Name => Strings.Files_SortName,
+            FileSort.Path => Strings.Files_SortPath,
+            FileSort.Size => Strings.Files_SortSize,
+            FileSort.Modified => Strings.Files_SortModified,
+            FileSort.OpenCount => Strings.Files_SortOpenCount,
+            _ => Strings.Files_SortRelevance
+        };
+        if (field != sort || field == FileSort.Relevance) return label;
+        return label + (Query("").IsDescending ? " ↓" : " ↑");
+    }
+
+    void OnSort(object sender, RoutedEventArgs e) => ToggleSortOptions();
+
+    void ToggleSortOptions()
     {
         if (recentMode) return;
-        sort = sort == FileSort.Relevance ? FileSort.Modified : FileSort.Relevance;
-        SortText.Text = sort == FileSort.Relevance ? Strings.Files_SortRelevance : Strings.Files_SortModified;
+        if (SortOptions.Visibility == Visibility.Visible) SortOptions.Visibility = Visibility.Collapsed;
+        else
+        {
+            // 只有打开排序栏才创建按钮，后续复用。重复点击当前字段即可反向。
+            if (SortOptions.Children.Count == 0)
+                foreach (var field in sortFields)
+                {
+                    var button = new Button { Style = PrimaryButton.Style, Padding = new Thickness(9,0,9,0) };
+                    button.Click += (_, _) => ApplySort(field);
+                    SortOptions.Children.Add(button);
+                }
+            for (int i = 0; i < sortFields.Length; i++)
+            {
+                var button = (Button)SortOptions.Children[i];
+                button.Content = SortLabel(sortFields[i]);
+                button.Foreground = sortFields[i] == sort ? AccentProto.Background : HintLabelProto.Foreground;
+            }
+            SortOptions.Visibility = Visibility.Visible;
+        }
+        Input.Focus(FocusState.Programmatic);
+    }
+
+    void ApplySort(FileSort field)
+    {
+        SortOptions.Visibility = Visibility.Collapsed;
+        descending = field == sort && field != FileSort.Relevance ? !Query("").IsDescending : null;
+        sort = field;
         _ = Search();
         Input.Focus(FocusState.Programmatic);
     }
@@ -690,6 +773,14 @@ public sealed partial class FilesView : UserControl, ISecondaryView, IDisposable
 
     void OnKeyDown(object sender, KeyRoutedEventArgs e)
     {
+        if (composing) return;
+        if (e.Key == VirtualKey.Escape && SortOptions.Visibility == Visibility.Visible)
+        {
+            SortOptions.Visibility = Visibility.Collapsed;
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == VirtualKey.Enter && pending?.IsCancellationRequested == true) { e.Handled = true; return; }
         bool ctrl = Down(VirtualKey.Control), shift = Down(VirtualKey.Shift);
         switch (e.Key)
         {

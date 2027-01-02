@@ -128,10 +128,12 @@ internal sealed partial class LocalFileIndex
                 {
                     var info = new FileInfo(path);
                     if (info.Exists) Apply(path,tree,(info.Length,info.LastWriteTimeUtc.Ticks));
-                    else if (tree && Directory.Exists(path))
+                    else if (Directory.Exists(path))
                     {
                         var directory = new DirectoryInfo(path);
-                        Apply(path,true,(-1,directory.LastWriteTimeUtc.Ticks));
+                        // 子项更新也会产生父目录的 LastWrite 通知，只更新目录元数据，保留已索引的子项。
+                        Apply(path,tree,(-1,directory.LastWriteTimeUtc.Ticks));
+                        if (!tree) continue;
                         if ((directory.Attributes & FileAttributes.ReparsePoint) != 0) continue;
                         int remaining = MaxChanges;
                         FileIndexStorage.Walk(path,cache,(dir,name,size,ticks) =>

@@ -564,6 +564,12 @@
 支援多個關鍵字與萬用字元</value></data>
   <data name="Files_SearchPlaceholder" xml:space="preserve"><value>搜尋檔案和資料夾</value></data>
   <data name="Files_SearchUnavailable" xml:space="preserve"><value>檔案搜尋暫時無法使用</value></data>
+  <data name="Files_SortName" xml:space="preserve"><value>按名稱</value></data>
+  <data name="Files_SortPath" xml:space="preserve"><value>按路徑</value></data>
+  <data name="Files_SortSize" xml:space="preserve"><value>按大小</value></data>
+  <data name="Files_SortOpenCount" xml:space="preserve"><value>按開啟次数</value></data>
+  <data name="Files_OpenCount" xml:space="preserve"><value>開啟 {0} 次</value></data>
+  <data name="Files_ReverseSort" xml:space="preserve"><value>再次選擇目前欄位可反轉順序</value></data>
   <data name="Files_SortModified" xml:space="preserve"><value>按修改時間</value></data>
   <data name="Files_SortRelevance" xml:space="preserve"><value>按相關度</value></data>
   <data name="Files_TodayTime" xml:space="preserve"><value>今天 {0}</value></data>

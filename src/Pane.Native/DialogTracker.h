@@ -71,7 +71,7 @@ struct DialogTracker {
         dialog=window;
         if(kind==DialogKind::None)kind=ResolveDialog(window).kind;
         dialogKind=kind;
-        if(kind==DialogKind::ArchiveFolder){
+        if(kind==DialogKind::ArchiveFolder||kind==DialogKind::FolderTree){
             foldersOnly=true;
             save=false;
         }else if(kind==DialogKind::ArchiveFile){

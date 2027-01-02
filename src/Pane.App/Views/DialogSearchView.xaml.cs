@@ -195,7 +195,7 @@ public sealed partial class DialogSearchView : UserControl, IPanelView
     {
         composing = true;
         debounce.Stop();
-        search?.Cancel();
+        if (search is { } previous) _ = previous.CancelAsync();
     }
 
     void EndComposition()

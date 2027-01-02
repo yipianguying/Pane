@@ -564,6 +564,12 @@
 支持多个关键词和通配符</value></data>
   <data name="Files_SearchPlaceholder" xml:space="preserve"><value>搜索文件和文件夹</value></data>
   <data name="Files_SearchUnavailable" xml:space="preserve"><value>文件搜索暂不可用</value></data>
+  <data name="Files_SortName" xml:space="preserve"><value>按名称</value></data>
+  <data name="Files_SortPath" xml:space="preserve"><value>按路径</value></data>
+  <data name="Files_SortSize" xml:space="preserve"><value>按大小</value></data>
+  <data name="Files_SortOpenCount" xml:space="preserve"><value>按打开次数</value></data>
+  <data name="Files_OpenCount" xml:space="preserve"><value>打开 {0} 次</value></data>
+  <data name="Files_ReverseSort" xml:space="preserve"><value>再次选择当前字段可反转顺序</value></data>
   <data name="Files_SortModified" xml:space="preserve"><value>按修改时间</value></data>
   <data name="Files_SortRelevance" xml:space="preserve"><value>按相关度</value></data>
   <data name="Files_TodayTime" xml:space="preserve"><value>今天 {0}</value></data>

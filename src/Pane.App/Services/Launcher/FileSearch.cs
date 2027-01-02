@@ -11,7 +11,7 @@ internal interface IEverythingIpc
 internal sealed class EverythingIpc:IEverythingIpc
 {
     [UnmanagedFunctionPointer(CallingConvention.Cdecl,CharSet=CharSet.Unicode)]
-    internal delegate void Row([MarshalAs(UnmanagedType.LPWStr)]string name,[MarshalAs(UnmanagedType.LPWStr)]string folder,int isFolder,long size,long modified);
+    internal delegate void Row([MarshalAs(UnmanagedType.LPWStr)]string name,[MarshalAs(UnmanagedType.LPWStr)]string folder,int isFolder,long size,long modified,uint runCount);
     [DllImport("Pane.Native.dll",CharSet=CharSet.Unicode,CallingConvention=CallingConvention.Cdecl)]
     static extern int PaneEverythingPage(string query,int offset,int count,int sort,Row row,out int total,int timeoutMs,Microsoft.Win32.SafeHandles.SafeWaitHandle cancel,[Out]int[] info);
     internal delegate int PageEndpoint(string query,int offset,int count,int sort,Row row,out int total,int timeoutMs,Microsoft.Win32.SafeHandles.SafeWaitHandle cancel,int[] info);
@@ -38,10 +38,11 @@ internal sealed class EverythingIpc:IEverythingIpc
         var work=Task.Run(()=>{
             token.ThrowIfCancellationRequested();
             var items=new List<FileHit>();
-            Row row=(name,folder,isFolder,size,date)=>{
+            Row row=(name,folder,isFolder,size,date,runCount)=>{
                 DateTimeOffset? modified=null;
                 if(date>0&&date<=2650467743999999999)modified=DateTimeOffset.FromFileTime(date);
-                items.Add(new(Path.Combine(folder,name),name,FileSearch.Category(name,isFolder!=0),isFolder!=0||size<0?null:size,modified));
+                items.Add(new(Path.Combine(folder,name),name,FileSearch.Category(name,isFolder!=0),isFolder!=0||size<0?null:size,modified)
+                    { OpenCount = sort is 19 or 20 ? runCount : null });
             };
             var clock=System.Diagnostics.Stopwatch.StartNew();
             int[] info=new int[5];
@@ -160,6 +161,20 @@ internal sealed class FileSearch(IEverythingIpc ipc,ILauncherExecutor executor,F
             return null;
         }
     }
+    // Everything QUERY2 的升序编号，紧接着是对应的降序编号。让服务先排完整结果再分页。
+    static int EverythingSort(FileQuery query)
+    {
+        int ascending = query.Sort switch
+        {
+            FileSort.Path => 3,
+            FileSort.Size => 5,
+            FileSort.Modified => 13,
+            FileSort.OpenCount => 19,
+            _ => 1
+        };
+        return query.IsDescending ? ascending + 1 : ascending;
+    }
+
     public async Task<FilePage> SearchAsync(FileQuery query,int offset,int count,CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -183,7 +198,7 @@ internal sealed class FileSearch(IEverythingIpc ipc,ILauncherExecutor executor,F
         string Filtered(string q) => Filter(Restricted(q),query.Category);
         try{
             page = rank ? await RankedPage(text,Filtered,query.Near,offset,count,cancellationToken).ConfigureAwait(false)
-                : await ipc.QueryAsync(Filtered(search),childOffset,childCount,query.Sort==FileSort.Modified?14:1,cancellationToken).ConfigureAwait(false);
+                : await ipc.QueryAsync(Filtered(search),childOffset,childCount,EverythingSort(query),cancellationToken).ConfigureAwait(false);
         }
         catch(TimeoutException){throw new FileSearchUnavailableException(Strings.Launcher_EverythingTimeout);}
         IReadOnlyDictionary<FileCategory,int>? counts=null;

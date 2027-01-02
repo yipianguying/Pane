@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <!--
   文件窗口（二级窗口，设计负责人）。照原型 prototype/launcher.html #fw（docs/design.md「文件窗口」）。
   默认 880 × 580，可改大小（最小 640 × 420）。顶栏 56；左侧分类 116；中间结果（行高 50）；右侧预览 268（可关）；底栏 38。
@@ -65,6 +65,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="56"/>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="38"/>
         </Grid.RowDefinitions>
 
@@ -214,7 +215,10 @@
         </Grid>
 
         <!-- 底栏：排序、预览开关、按键说明、数量 -->
-        <Grid Grid.Row="2" Padding="16,0,16,0" ColumnSpacing="16" BorderBrush="{ThemeResource PaneStrokeBrush}" BorderThickness="0,1,0,0">
+        <StackPanel x:Name="SortOptions" Grid.Row="2" Orientation="Horizontal" Spacing="6" Padding="16,6"
+                    Visibility="Collapsed" BorderBrush="{ThemeResource PaneStrokeBrush}" BorderThickness="0,1,0,0"
+                    ToolTipService.ToolTip="{x:Bind loc:Strings.Files_ReverseSort}"/>
+        <Grid Grid.Row="3" Padding="16,0,16,0" ColumnSpacing="16" BorderBrush="{ThemeResource PaneStrokeBrush}" BorderThickness="0,1,0,0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="Auto"/>

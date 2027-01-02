@@ -20,6 +20,7 @@ enum class DialogKind {
     FileDialog,
     ArchiveFolder,
     ArchiveFile,
+    FolderTree,
 };
 
 struct DialogTarget {
@@ -141,7 +142,6 @@ inline DialogTarget ResolveDialog(const std::wstring& type, const std::wstring& 
     if (HWND edit = Filename(type, controls)) return { DialogKind::FileDialog, edit, nullptr, false };
     if (type != L"#32770") return {};
     auto proc = ToLowerAscii(processName);
-    if (!IsKnownArchiveProcess(proc)) return {};
 
     auto findCtrl = [&](const wchar_t* ctrlType, int id, bool requireVisible, HWND parentFilter = nullptr, bool matchParent = false) -> const Control* {
         for (const auto& c : controls) {
@@ -161,6 +161,18 @@ inline DialogTarget ResolveDialog(const std::wstring& type, const std::wstring& 
     bool hasOk = findCtrl(L"Button", IDOK, true) != nullptr;
     bool hasCancel = findCtrl(L"Button", IDCANCEL, true) != nullptr;
     bool hasTab = findCtrl(L"SysTabControl32", 12320, true) != nullptr;
+
+    // Nimbeam 的「添加项目」使用新版外观的 SHBrowseForFolder，没有文件名框。
+    // 要求系统命名空间控件和它自己的树同时可见，不能仅凭标题或普通树控件判断。
+    if (hasOk && hasCancel && findCtrl(L"Static", 14146, true)) {
+        if (auto shell = findCtrl(L"SHBrowseForFolder ShellNameSpace Control", 0, true)) {
+            if (auto tree = findCtrl(L"SysTreeView32", 100, true, shell->window, true)) {
+                if (!findCtrl(L"Edit", 14148, true))
+                    return { DialogKind::FolderTree, tree->window };
+            }
+        }
+    }
+    if (!IsKnownArchiveProcess(proc)) return {};
 
     if (proc == L"winrar.exe") {
         // WinRAR 解压路径和选项 (GETEXTRPATH) 与 压缩文件名和参数 (GETARC)

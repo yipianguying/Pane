@@ -200,10 +200,11 @@ internal sealed partial class LocalFileIndex : ILauncherFiles, IFileSearchStatus
 
     FilePage Query(FileQuery query,int offset,int count,bool dialog,string? parent,CancellationToken token)
     {
-        var ids = memory?.Invoke()?.FileIds(query.Text) ?? [];
+        var ids = query.Sort == FileSort.Relevance && parent == null ? memory?.Invoke()?.FileIds(query.Text) ?? [] : [];
+        var counts = query.Sort == FileSort.OpenCount ? habits?.Invoke()?.OpenCounts() : null;
         if (parent != null)
         {
-            var listing = new FileIndexQuery(query,offset,count,ids,false,true,[],[]);
+            var listing = new FileIndexQuery(query,offset,count,ids,false,true,[],[],openCounts:counts);
             FileIndexStorage.Walk(parent,cache,listing.Live,token,false);
             return listing.Result();
         }
@@ -224,7 +225,7 @@ internal sealed partial class LocalFileIndex : ILauncherFiles, IFileSearchStatus
         using (reader)
         {
             var opened = query.Sort == FileSort.Relevance ? habits?.Invoke()?.Current : null;
-            var search = new FileIndexQuery(query,offset,count,ids,dialog,false,changes.Removed,changes.Trees,opened);
+            var search = new FileIndexQuery(query,offset,count,ids,dialog,false,changes.Removed,changes.Trees,opened,counts);
             string? word = search.Prefix;
             var candidates = word == null ? null : prefixes.Where(p => p.Generation == version &&
                 word.StartsWith(p.Word,StringComparison.OrdinalIgnoreCase)).OrderBy(p => p.Blocks.Count).FirstOrDefault().Blocks;

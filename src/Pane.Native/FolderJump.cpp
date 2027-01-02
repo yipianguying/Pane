@@ -6,6 +6,9 @@
 #include <exdisp.h>
 #include <shlobj.h>
 #include <shlwapi.h>
+#include <commctrl.h>
+#include <oleacc.h>
+#pragma comment(lib,"oleacc.lib")
 #include <wrl/client.h>
 #include <thread>
 #include <mutex>
@@ -49,7 +52,6 @@ DialogTarget ResolveDialog(HWND h){
     auto children=CollectControls(h);
     if(HWND edit=pane::folderjump::Filename(L"#32770",children))return {DialogKind::FileDialog,edit,nullptr,false};
     auto proc=ProcessFileName(h);
-    if(!IsKnownArchiveProcess(proc))return {};
     if(IsGenericArchiveProcess(proc)){
         for(auto& c:children){
             if(c.visible&&c.type==L"Edit"&&(c.style&(ES_READONLY|ES_PASSWORD|ES_MULTILINE))==0){
@@ -117,6 +119,7 @@ bool WriteArchivePath(HWND edit,const wchar_t* text){
 }
 struct InitialFilename {HWND edit=nullptr;std::wstring text;};
 struct Navigation {const wchar_t* name;bool confirm;HANDLE cancel;};
+#include "FolderTree.h"
 bool JumpArchive(HWND dialog,const DialogTarget& target,const wchar_t* path,const Navigation* navigation){
     if(!target||!IsWindowEnabled(dialog)||!IsWindow(target.edit))return false;
     auto cancelled=[&]{return navigation&&WaitForSingleObject(navigation->cancel,0)==WAIT_OBJECT_0;};
@@ -206,6 +209,8 @@ bool BrowseFolder(HWND dialog,const wchar_t* path,const Navigation* navigation){
 bool Jump(HWND dialog,const wchar_t* path,bool automatic=false,HWND (WINAPI *foreground)()=GetForegroundWindow,const InitialFilename* initial=nullptr,const Navigation* navigation=nullptr){
     if(!path||!PathIsDirectoryW(path)||!Accessible(dialog))return false;
     auto target=ResolveDialog(dialog);if(!target||!IsWindowEnabled(dialog))return false;
+    if(target.kind==DialogKind::FolderTree)
+        return !automatic&&SelectFolderTree(dialog,target.edit,path,navigation);
     if(target.kind!=DialogKind::FileDialog){
         if(automatic)return false;
         return JumpArchive(dialog,target,path,navigation);

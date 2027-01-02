@@ -6,20 +6,23 @@ namespace Pane.Contracts;
 public enum FileCategory { All, Folder, Document, Spreadsheet, Presentation, Pdf, Text, Image, Video, Audio, Archive, Program }
 
 /// <summary>
-/// 排序：相关度或修改时间（新的在前）。
+/// 单字段排序。名称、所在目录默认升序，大小、修改时间、打开次数默认降序。
 /// 相关度（2026-11-25 起由 Pane 自己排，任务 125，docs/design.md「文件搜索的相关度」）：名字完全相同 > 名字开头命中 > 词首命中 > 名字中间命中；
 /// 同一档里路径浅的、名字短的、最近改过的靠前；AppData、Temp、点开头的目录、node_modules 这类杂项路径降权（不排除）；搜索记忆里这个输入选过的排最前。
 /// 当前目录及子目录里的、常打开和最近打开过的靠前（issue 126）。
 /// 列文件夹（Folder 不为 null）时「相关度」照旧按名字排。
 /// </summary>
-public enum FileSort { Relevance, Modified }
+public enum FileSort { Relevance, Modified, Name, Path, Size, OpenCount }
 
 /// <summary>
 /// Extensions（任务 125）：不为 null 时文件只给这些扩展名（小写、不带点），文件夹照常；从对话框搜索「查看全部」进来、为对话框选时用对话框的文件类型。
 /// FoldersOnly（任务 125）：只给文件夹（「选择文件夹」对话框）。两项都影响 Total 和 Counts。
 /// Near（issue 126）：当前目录的完整路径，按相关度排时它和子目录里的靠前；只影响顺序，不影响 Total 和 Counts。同一次搜索的各批要传同一个值。
 /// </summary>
-public sealed record FileQuery(string Text, FileCategory Category, FileSort Sort, IReadOnlyList<string>? Extensions = null, bool FoldersOnly = false, string? Near = null);
+public sealed record FileQuery(string Text, FileCategory Category, FileSort Sort, IReadOnlyList<string>? Extensions = null, bool FoldersOnly = false, string? Near = null, bool? Descending = null)
+{
+    public bool IsDescending => Descending ?? Sort is FileSort.Modified or FileSort.Size or FileSort.OpenCount;
+}
 
 /// <summary>
 /// 一条结果。Name 是文件名（含扩展名），Path 是完整路径。
@@ -31,6 +34,8 @@ public sealed record FileHit(string Path, string Name, FileCategory Category, lo
 {
     /// <summary>最近一次打开的时间（PANE-30，任务 178）：只有 <see cref="IFileSearch.RecentAsync"/> 给的结果有，界面时间列显示它；搜索结果为 null。</summary>
     public DateTimeOffset? Opened { get; init; }
+    /// <summary>按次数排序时显示。本机来自搜索记忆，Everything 来自它的运行记录。</summary>
+    public uint? OpenCount { get; init; }
 }
 
 /// <summary>

@@ -21,6 +21,12 @@ static partial class Program
         var page=await service.SearchAsync(new("test",FileCategory.Text,FileSort.Modified),50,50,default);
         Check(ipc.Calls.Single()==("<test> file: ext:"+FileSearch.Extensions[FileCategory.Text].Replace(' ',';'),50,50,14),"filter paging sort");
         Check(page.Total==123&&page.Items[0].Size==12&&page.Items[0].Modified==DateTimeOffset.UnixEpoch&&page.Items[0].Highlights!.SequenceEqual([new TextSpan(0,4)]),"metadata and highlight");
+        foreach(var (field,ascending) in new[]{(FileSort.Name,1),(FileSort.Path,3),(FileSort.Size,5),(FileSort.Modified,13),(FileSort.OpenCount,19)})
+        foreach(bool descending in new[]{false,true}){
+            ipc.Calls.Clear();
+            await service.SearchAsync(new("test",FileCategory.All,field,Descending:descending),50,1,default);
+            Check(ipc.Calls.Single()==("test",50,1,descending?ascending+1:ascending),"按指定字段和方向向 Everything 翻页");
+        }
         ipc.Calls.Clear();page=await service.SearchAsync(new("test",FileCategory.All,FileSort.Relevance),0,1,default);
         Check(page.Counts?.Count==12&&page.Counts.Values.All(v=>v==123)&&ipc.Calls.Count(c=>c.Count==0)==11,"all counts");
         Check(ipc.Calls[0]==("test",0,512,1)&&ipc.Calls.Skip(3).All(c=>c.Count==0),"counts no rows");

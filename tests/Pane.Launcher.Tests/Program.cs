@@ -19,6 +19,7 @@ static partial class Program
     static async Task Run(string[] args)
     {
         if(args is ["--benchmark-local-index",var cache]){await IndexBenchmark(cache);return;}
+        if(args is ["--read-index", var snapshot]){ReadIndex(snapshot);return;}
         if(args.Contains("--local-index")){await LocalIndexTests();return;}
         if(args.Contains("--scoop-cursor")){await ScoopCursorTests();return;}
         if(args.Contains("--match-memory")){MatchMemoryTests();return;}

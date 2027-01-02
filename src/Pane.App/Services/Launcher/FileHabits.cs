@@ -42,6 +42,21 @@ internal sealed class FileHabits(Func<SearchMemory?> memory, RecentFiles recent,
         }
     }
 
+    // 次数排序只查搜索记忆，不等待最近文件、路径探测或快捷方式解析，也不截断到最近 300 项。
+    int countsVersion = -1;
+    FrozenDictionary<string,int> counts = FrozenDictionary<string,int>.Empty;
+    internal FrozenDictionary<string,int> OpenCounts()
+    {
+        if (!enabled() || memory() is not { } source) return FrozenDictionary<string,int>.Empty;
+        int version = source.Version;
+        if (countsVersion != version)
+        {
+            counts = source.Opened().ToFrozenDictionary(p => p.Key, p => p.Value.Count, StringComparer.OrdinalIgnoreCase);
+            countsVersion = version;
+        }
+        return counts;
+    }
+
     async Task LoadAsync()
     {
         try
